@@ -1,19 +1,6 @@
 import Foundation
 import Security
 
-struct ShareCredentials: Codable, Equatable, Sendable {
-    enum Region: String, Codable, CaseIterable, Identifiable, Sendable {
-        case us = "United States"
-        case outsideUS = "Outside the US"
-        case japan = "Japan"
-        var id: String { rawValue }
-    }
-
-    var username: String
-    var password: String
-    var region: Region
-}
-
 /// Keychain storage shared with the widget through the app group.
 /// Items stay on this device and are not included in iCloud Keychain.
 enum CredentialStore {

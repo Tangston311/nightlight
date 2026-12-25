@@ -1,0 +1,29 @@
+name: Alert rules
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and test the shared logic without Apple frameworks
+        run: |
+          swift --version
+          mkdir -p /tmp/p/Sources/Nightlight /tmp/p/Tests/NightlightTests
+          cd Shared
+          cp GlucoseReading.swift AlertEngine.swift ShareCredentials.swift DexcomShareClient.swift /tmp/p/Sources/Nightlight/
+          cp ../Tests/*.swift /tmp/p/Tests/NightlightTests/
+          cd /tmp/p
+          cat > Package.swift <<'P'
+          // swift-tools-version:5.9
+          import PackageDescription
+          let package = Package(name: "Nightlight", targets: [
+              .target(name: "Nightlight"),
+              .testTarget(name: "NightlightTests", dependencies: ["Nightlight"]),
+          ])
+          P
+          swift test 2>&1
