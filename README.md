@@ -15,7 +15,7 @@ You need a Mac with Xcode 27.1 or later, and a paid Apple Developer membership (
 4. Pick an iPhone Duo simulator and press **Command-U** to run the tests. All should pass before you go on.
 5. Connect the iPhone, turn on Developer Mode when it asks, choose the phone as the destination and press **Command-R**.
 6. In the app, sign in with the Dexcom account on the phone that is sharing, not your Follow account. Share must be on with at least one follower.
-7. Allow notifications and alarms, then run both tests in Settings with the phone locked, silent mode on and your Sleep Focus on.
+7. Allow notifications and alarms, then open each alert in Settings and send its test with the phone locked, silent mode on and your Sleep Focus on.
 8. Add the widget. For Liquid Glass, touch and hold the Home Screen, tap **Edit > Customize** and choose **Clear** or **Tinted**.
 
 Without a paid membership, installs expire after 7 days. You must also delete the time-sensitive line and its `<true/>` from `Config/App.entitlements`.
@@ -27,11 +27,16 @@ Without a paid membership, installs expire after 7 days. You must also delete th
 | Urgent low | 55 mg/dL or below, always on | 5 minutes, with a system alarm |
 | Low | 70 mg/dL or below | 15 minutes |
 | High | 250 mg/dL or above | 60 minutes |
+| Very high | 300 mg/dL or above | 30 minutes |
 | Falling fast | on | 30 minutes |
 | Rising fast | off | 30 minutes |
 | No data | 20 minutes without a reading | again at 50 and 110 minutes |
 
-These are starting points. Set them with your care team. Snoozing a low never silences an urgent low.
+These are starting points. Set them with your care team. Snoozing a low never silences an urgent low, and snoozing a high never silences a very high.
+
+## Critical alerts
+
+Until Apple approves them, the Critical alert switch uses a system alarm, which also sounds through silent mode and Focus. To use true critical alerts, request the entitlement at https://developer.apple.com/contact/request/notifications-critical-alerts-entitlement/. After approval, set `NL_APP_ENTITLEMENTS` in `Config/Nightlight.xcconfig` to `Config/App-Critical.entitlements` and install again.
 
 ## Limits
 
