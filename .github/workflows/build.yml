@@ -1,0 +1,31 @@
+name: Build and test
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Choose Xcode 27.1 or later
+        run: |
+          for v in 27.2 27.1; do
+            if [ -d "/Applications/Xcode_$v.app" ]; then
+              sudo xcode-select -s "/Applications/Xcode_$v.app"
+              break
+            fi
+          done
+          xcodebuild -version
+      - name: Build and run tests on an iPhone Duo simulator
+        run: |
+          set -o pipefail
+          ID=$(xcrun simctl list devices available | grep 'iPhone Duo' | grep -oE '[0-9A-F-]{36}' | head -1)
+          test -n "$ID" || { echo "::error::No iPhone Duo simulator found"; xcrun simctl list devices available; exit 1; }
+          xcodebuild test -project Nightlight.xcodeproj -scheme Nightlight \
+            -destination "id=$ID" CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log
+      - name: Show errors
+        if: failure()
+        run: grep -E "error:|failed" build.log | sort -u | head -60 || true

@@ -1,0 +1,4 @@
+// The only file you need to edit by hand.
+// Change this if Xcode says the bundle identifier isn't available.
+NL_BUNDLE_ID = com.guthrieboone.nightlight
+NL_APP_GROUP = group.$(NL_BUNDLE_ID)

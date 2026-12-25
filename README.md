@@ -1,2 +1,43 @@
-# nightlight
-T1D Tracker
+# Nightlight
+
+A home-built glucose follower for iPhone, including iPhone Duo, with Home Screen and Lock Screen widgets.
+It isn't made or endorsed by Dexcom.
+
+**Use it as a second screen.** Keep Dexcom Follow installed with its alerts on, and confirm readings in the Dexcom app before treating.
+
+## Install
+
+You need a Mac with Xcode 27.1 or later, and a paid Apple Developer membership ($99 a year).
+
+1. Open `Nightlight.xcodeproj`.
+2. Click the blue Nightlight project icon, then **Signing & Capabilities**. Choose your team for the **Nightlight**, **NightlightWidget** and **NightlightTests** targets.
+3. If Xcode says the identifier is taken, change `NL_BUNDLE_ID` in `Config/Nightlight.xcconfig`.
+4. Pick an iPhone Duo simulator and press **Command-U** to run the tests. All should pass before you go on.
+5. Connect the iPhone, turn on Developer Mode when it asks, choose the phone as the destination and press **Command-R**.
+6. In the app, sign in with the Dexcom account on the phone that is sharing, not your Follow account. Share must be on with at least one follower.
+7. Allow notifications and alarms, then run both tests in Settings with the phone locked, silent mode on and your Sleep Focus on.
+8. Add the widget. For Liquid Glass, touch and hold the Home Screen, tap **Edit > Customize** and choose **Clear** or **Tinted**.
+
+Without a paid membership, installs expire after 7 days. You must also delete the time-sensitive line and its `<true/>` from `Config/App.entitlements`.
+
+## How alerts work
+
+| Alert | Default | Repeats |
+|---|---|---|
+| Urgent low | 55 mg/dL or below, always on | 5 minutes, with a system alarm |
+| Low | 70 mg/dL or below | 15 minutes |
+| High | 250 mg/dL or above | 60 minutes |
+| Falling fast | on | 30 minutes |
+| Rising fast | off | 30 minutes |
+| No data | 20 minutes without a reading | again at 50 and 110 minutes |
+
+These are starting points. Set them with your care team. Snoozing a low never silences an urgent low.
+
+## Limits
+
+- **Background checking can stop.** The app plays silence to stay awake. Swiping it away, restarting the phone, or some games and calls can end that. The no-data warning is scheduled with iOS in advance, so it should still arrive after the app has closed, but not after the phone has been off.
+- **The Dexcom connection is unofficial.** It is the Share interface that other home-built apps use. Dexcom can change it at any time.
+- **Widgets can lag.** iOS limits how often they update. Each one shows the reading's age and marks it as old after 15 minutes.
+- **Personal use only.** The background method isn't allowed in the App Store.
+
+If Dexcom rejects the password, the app stops trying, because repeated failures could lock the sharing account.

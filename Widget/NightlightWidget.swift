@@ -1,0 +1,277 @@
+import AppIntents
+import Charts
+import SwiftUI
+import WidgetKit
+
+@main
+struct NightlightWidgets: WidgetBundle {
+    var body: some Widget { GlucoseWidget() }
+}
+
+struct GlucoseWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "glucose", provider: GlucoseProvider()) { entry in
+            GlucoseWidgetView(entry: entry)
+                // The system removes this background and supplies Liquid Glass when
+                // the Home Screen is set to Clear or Tinted.
+                .containerBackground(for: .widget) {
+                    LinearGradient(colors: [Color(.systemBackground), Color(.secondarySystemBackground)],
+                                   startPoint: .top, endPoint: .bottom)
+                }
+        }
+        .configurationDisplayName("Glucose")
+        .description("The latest reading, its direction and recent hours.")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge,
+                            .accessoryCircular, .accessoryRectangular, .accessoryInline])
+    }
+}
+
+struct RefreshIntent: AppIntent {
+    static let title: LocalizedStringResource = "Refresh glucose"
+    static let isDiscoverable = false
+    // Finishing the intent makes WidgetKit ask for a new timeline.
+    func perform() async throws -> some IntentResult { .result() }
+}
+
+// MARK: Data
+
+struct GlucoseEntry: TimelineEntry {
+    let date: Date
+    let readings: [GlucoseReading]
+    let settings: AlertSettings
+    let needsSignIn: Bool
+
+    var latest: GlucoseReading? { readings.last }
+    var isStale: Bool { latest?.isStale(at: date) ?? true }
+}
+
+struct GlucoseProvider: TimelineProvider {
+    func placeholder(in context: Context) -> GlucoseEntry { Self.sample }
+
+    func getSnapshot(in context: Context, completion: @escaping (GlucoseEntry) -> Void) {
+        completion(context.isPreview ? Self.sample : Self.entry(at: .now, SharedStore.loadHistory()))
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<GlucoseEntry>) -> Void) {
+        Task {
+            var readings = SharedStore.loadHistory()
+            // Ask Dexcom only if the app hasn't already saved a recent reading.
+            if SharedStore.hasAccount, (readings.last?.age(at: .now) ?? .infinity) > 5 * 60,
+               let fetched = try? await GlucoseService.fetch(minutes: 6 * 60) {
+                readings = readings.merged(with: fetched, keepingDays: 1)
+            }
+
+            let now = Date.now
+            var entries = [Self.entry(at: now, readings)]
+            // Marks the number as old at the right moment, even with no new data.
+            if let latest = readings.last, !latest.isStale(at: now) {
+                let expiry = latest.date.addingTimeInterval(GlucoseReading.staleAfter + 1)
+                entries.append(Self.entry(at: expiry, readings))
+            }
+            completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(5 * 60))))
+        }
+    }
+
+    private static func entry(at date: Date, _ readings: [GlucoseReading]) -> GlucoseEntry {
+        let recent = readings.filter { $0.date > date.addingTimeInterval(-6 * 3600) }
+        return GlucoseEntry(date: date,
+                            readings: recent.isEmpty ? Array(readings.suffix(1)) : recent,
+                            settings: SharedStore.settings,
+                            needsSignIn: !SharedStore.hasAccount || SharedStore.signInProblem != nil)
+    }
+
+    private static var sample: GlucoseEntry {
+        let now = Date.now
+        let readings = (0..<36).map { step in
+            GlucoseReading(value: 118 + Int(28 * sin(Double(step) / 6)), trend: .flat,
+                           date: now.addingTimeInterval(Double(step - 35) * 300))
+        }
+        return GlucoseEntry(date: now, readings: readings, settings: AlertSettings(), needsSignIn: false)
+    }
+}
+
+// MARK: Views
+
+struct GlucoseWidgetView: View {
+    @Environment(\.widgetFamily) private var family
+    @Environment(\.widgetRenderingMode) private var renderingMode
+    let entry: GlucoseEntry
+
+    private var unit: GlucoseUnit { entry.settings.unit }
+    private var zone: GlucoseZone? { entry.latest.map { entry.settings.zone($0.value) } }
+
+    /// Clear, Tinted and Lock Screen styles remove color, so the zone is always
+    /// written out in words as well.
+    private var valueStyle: AnyShapeStyle {
+        if entry.isStale { return AnyShapeStyle(.secondary) }
+        guard renderingMode == .fullColor, let zone else { return AnyShapeStyle(.primary) }
+        return AnyShapeStyle(zone.color)
+    }
+
+    var body: some View {
+        if entry.needsSignIn {
+            Label("Open to sign in", systemImage: "person.crop.circle.badge.exclamationmark")
+                .font(.caption)
+        } else if let latest = entry.latest {
+            switch family {
+            case .accessoryInline: inline(latest)
+            case .accessoryCircular: circular(latest)
+            case .accessoryRectangular: rectangular(latest)
+            case .systemMedium: medium(latest)
+            case .systemLarge: large(latest)
+            default: small(latest)
+            }
+        } else {
+            Label("No readings yet", systemImage: "drop").font(.caption)
+        }
+    }
+
+    // MARK: Home Screen
+
+    private func small(_ latest: GlucoseReading) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            statusLabel
+            Spacer(minLength: 0)
+            value(latest, size: 52)
+            age(latest)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+
+    private func medium(_ latest: GlucoseReading) -> some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 2) {
+                statusLabel
+                Spacer(minLength: 0)
+                value(latest, size: 46)
+                age(latest)
+            }
+            .frame(width: 118, alignment: .leading)
+            WidgetChart(entry: entry, hours: 3, fullColor: renderingMode == .fullColor)
+        }
+    }
+
+    private func large(_ latest: GlucoseReading) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    statusLabel
+                    value(latest, size: 60)
+                    age(latest)
+                }
+                Spacer()
+                Button(intent: RefreshIntent()) {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .buttonBorderShape(.circle)
+                .accessibilityLabel("Refresh")
+            }
+            WidgetChart(entry: entry, hours: 6, fullColor: renderingMode == .fullColor)
+        }
+    }
+
+    private var statusLabel: some View {
+        Text(entry.isStale ? "No recent data" : (zone?.rawValue ?? ""))
+            .font(.subheadline.weight(.semibold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+    }
+
+    private func value(_ latest: GlucoseReading, size: CGFloat) -> some View {
+        HStack(spacing: 4) {
+            Text(unit.string(latest.value))
+                .font(.system(size: size, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .strikethrough(entry.isStale)
+            if !entry.isStale {
+                TrendArrow(trend: latest.trend)
+                    .font(.system(size: size * 0.42, weight: .semibold))
+            }
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.5)
+        .foregroundStyle(valueStyle)
+        .widgetAccentable()
+    }
+
+    private func age(_ latest: GlucoseReading) -> some View {
+        Text("\(latest.date, style: .relative) ago")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+    }
+
+    // MARK: Lock Screen
+
+    @ViewBuilder
+    private func inline(_ latest: GlucoseReading) -> some View {
+        if entry.isStale {
+            Text("No recent glucose data")
+        } else {
+            Text("\(unit.string(latest.value)), \(latest.trend.words)")
+        }
+    }
+
+    private func circular(_ latest: GlucoseReading) -> some View {
+        ZStack {
+            AccessoryWidgetBackground()
+            VStack(spacing: 0) {
+                if entry.isStale {
+                    Image(systemName: "wifi.slash")
+                    Text("Old").font(.caption2)
+                } else {
+                    TrendArrow(trend: latest.trend).font(.caption.bold())
+                    Text(unit.string(latest.value))
+                        .font(.system(.title3, design: .rounded, weight: .bold))
+                        .minimumScaleFactor(0.6)
+                }
+            }
+            .widgetAccentable()
+        }
+    }
+
+    private func rectangular(_ latest: GlucoseReading) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            statusLabel
+            value(latest, size: 26)
+            age(latest)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct WidgetChart: View {
+    let entry: GlucoseEntry
+    let hours: Int
+    let fullColor: Bool
+
+    var body: some View {
+        let unit = entry.settings.unit
+        let start = entry.date.addingTimeInterval(-Double(hours) * 3600)
+        let visible = entry.readings.filter { $0.date >= start }
+        let top = max(entry.settings.high + 30, (visible.map(\.value).max() ?? 0) + 20)
+
+        Chart {
+            RectangleMark(xStart: .value("Start", start), xEnd: .value("End", entry.date),
+                          yStart: .value("Low", unit.plot(entry.settings.low)),
+                          yEnd: .value("High", unit.plot(entry.settings.high)))
+                .foregroundStyle(fullColor ? GlucoseZone.inRange.color.opacity(0.14) : Color.primary.opacity(0.12))
+            ForEach(visible) { reading in
+                PointMark(x: .value("Time", reading.date), y: .value("Glucose", unit.plot(reading.value)))
+                    .symbolSize(hours <= 3 ? 16 : 12)
+                    .foregroundStyle(fullColor ? entry.settings.zone(reading.value).color : Color.primary)
+            }
+        }
+        .chartXScale(domain: start...entry.date)
+        .chartYScale(domain: unit.plot(40)...unit.plot(top))
+        .chartXAxis(.hidden)
+        .chartYAxis {
+            AxisMarks(values: [entry.settings.low, entry.settings.high].map(unit.plot)) { _ in
+                AxisValueLabel()
+            }
+        }
+        .widgetAccentable()
+        .accessibilityLabel("Glucose over the last \(hours) hours")
+    }
+}
