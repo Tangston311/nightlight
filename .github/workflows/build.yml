@@ -28,6 +28,7 @@ jobs:
             -derivedDataPath /tmp/dd -destination "id=$ID" CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log
           echo "DUO=$ID" >> "$GITHUB_ENV"
       - name: Take screenshots with made-up readings
+        continue-on-error: true
         run: |
           mkdir -p shots
           xcrun simctl bootstatus "$DUO" -b
@@ -39,7 +40,9 @@ jobs:
             xcrun simctl terminate "$DUO" "$BID" 2>/dev/null || true
             xcrun simctl launch "$DUO" "$BID" "$@"
             sleep 8
-            xcrun simctl io "$DUO" screenshot "shots/$name.png"
+            for d in 1 3; do
+              xcrun simctl io "$DUO" screenshot --display=$d "shots/$name-display$d.png" || true
+            done
           }
           xcrun simctl ui "$DUO" appearance light
           shot now -demo now -graphHours 6 -graphOverlay None
