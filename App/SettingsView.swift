@@ -21,35 +21,19 @@ struct SettingsView: View {
                     }
                 }
 
+                Section("Alerts") {
+                    ForEach(AlertKind.allCases) { kind in
+                        NavigationLink(value: kind) { LabeledContent(kind.title, value: summary(kind)) }
+                    }
+                }
+
                 Section {
-                    level("Urgent low", $monitor.settings.urgentLow, 50...65)
-                    Toggle("Sound a system alarm", isOn: $monitor.settings.alarmForUrgentLow)
+                    minutes("Lows", $monitor.settings.lowSnoozeMinutes, 5...60)
+                    minutes("Highs", $monitor.settings.highSnoozeMinutes, 5...60)
                 } header: {
-                    Text("Urgent low")
+                    Text("Snooze length")
                 } footer: {
-                    Text("Always on, and repeats every 5 minutes. The system alarm sounds through silent mode and Focus.")
-                }
-
-                Section {
-                    Toggle("Low alert", isOn: $monitor.settings.lowEnabled)
-                    level("At or below", $monitor.settings.low, 66...120)
-                    minutes("Repeat every", $monitor.settings.lowRepeatMinutes, 5...60)
-                    Toggle("Sound a system alarm", isOn: $monitor.settings.alarmForLow)
-                } header: {
-                    Text("Low")
-                }
-
-                Section {
-                    Toggle("High alert", isOn: $monitor.settings.highEnabled)
-                    level("At or above", $monitor.settings.high, 130...400)
-                    minutes("Repeat every", $monitor.settings.highRepeatMinutes, 15...240)
-                } header: {
-                    Text("High")
-                }
-
-                Section("Changing quickly") {
-                    Toggle("Falling fast", isOn: $monitor.settings.fallingFastEnabled)
-                    Toggle("Rising fast", isOn: $monitor.settings.risingFastEnabled)
+                    Text("Snoozing a low won't silence an urgent low, and snoozing a high won't silence a very high. A snooze ends early once glucose is back in range.")
                 }
 
                 Section {
@@ -63,15 +47,6 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Button("Test notification in 8 seconds") { Notifier.shared.postTest() }
-                    Button("Test system alarm in 8 seconds") {
-                        Task { await UrgentAlarm.sound(title: "Test alarm", after: 8) }
-                    }
-                } footer: {
-                    Text("Lock the phone right after tapping. Try it with silent mode and your Sleep Focus on.")
-                }
-
-                Section {
                     Button("Sign in again") { showingSignIn = true }
                     Button("Sign out and erase data", role: .destructive) { confirmingSignOut = true }
                 } footer: {
@@ -79,6 +54,7 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("Settings")
+            .navigationDestination(for: AlertKind.self) { AlertSettingsView(kind: $0) }
             .sheet(isPresented: $showingSignIn) { SignInView() }
             .confirmationDialog("Sign out and erase the saved readings?",
                                 isPresented: $confirmingSignOut, titleVisibility: .visible) {
@@ -117,10 +93,15 @@ struct SettingsView: View {
         alarmsAllowed = UrgentAlarm.isAllowed
     }
 
-    private func level(_ title: String, _ value: Binding<Int>, _ range: ClosedRange<Int>) -> some View {
-        let unit = monitor.settings.unit
-        return Stepper(value: value, in: range, step: unit == .mgdl ? 5 : 2) {
-            LabeledContent(title, value: "\(unit.threshold(value.wrappedValue)) \(unit.rawValue)")
+    private func summary(_ kind: AlertKind) -> String {
+        let settings = monitor.settings, unit = settings.unit
+        return switch kind {
+        case .urgentLow: unit.threshold(settings.urgentLow)
+        case .low: settings.lowEnabled ? unit.threshold(settings.low) : "Off"
+        case .high: settings.highEnabled ? unit.threshold(settings.high) : "Off"
+        case .veryHigh: settings.veryHighEnabled ? unit.threshold(settings.veryHigh) : "Off"
+        case .fallingFast: settings.fallingFastEnabled ? "On" : "Off"
+        case .risingFast: settings.risingFastEnabled ? "On" : "Off"
         }
     }
 

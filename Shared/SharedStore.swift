@@ -4,7 +4,8 @@ import Foundation
 enum SharedStore {
     static let appGroup = Bundle.main.object(forInfoDictionaryKey: "NLAppGroup") as? String ?? ""
     private static let defaults = UserDefaults(suiteName: appGroup) ?? .standard
-    static let historyDays = 14
+    /// Enough for a "prior month" overlay behind a full day.
+    static let historyDays = 32
 
     // MARK: Account status
 
@@ -23,7 +24,7 @@ enum SharedStore {
     // MARK: Settings and alert state
 
     static var settings: AlertSettings {
-        get { decode("settings") ?? AlertSettings() }
+        get { defaults.data(forKey: "settings").map(AlertSettings.decoded) ?? AlertSettings() }
         set { encode(newValue, "settings") }
     }
 
@@ -42,20 +43,38 @@ enum SharedStore {
 
     // MARK: Reading history. Only the app writes it, so the two never collide.
 
-    private static var historyURL: URL? {
+    private static func file(_ name: String) -> URL? {
         FileManager.default
             .containerURL(forSecurityApplicationGroupIdentifier: appGroup)?
-            .appendingPathComponent("history.json")
+            .appendingPathComponent(name)
     }
 
-    static func loadHistory() -> [GlucoseReading] {
-        guard let url = historyURL, let data = try? Data(contentsOf: url) else { return [] }
+    static func loadHistory() -> [GlucoseReading] { read("history.json") }
+
+    /// The last day only. Widgets have little memory, so they never load the month.
+    static func loadRecent() -> [GlucoseReading] { read("recent.json") }
+
+    static func saveHistory(_ readings: [GlucoseReading]) {
+        write(readings, "history.json")
+        let dayAgo = Date.now.addingTimeInterval(-86_400)
+        write(readings.filter { $0.date > dayAgo }, "recent.json")
+    }
+
+    private static func read(_ name: String) -> [GlucoseReading] {
+        guard let url = file(name), let data = try? Data(contentsOf: url) else { return [] }
         return (try? JSONDecoder().decode([GlucoseReading].self, from: data)) ?? []
     }
 
-    static func saveHistory(_ readings: [GlucoseReading]) {
-        guard let url = historyURL, let data = try? JSONEncoder().encode(readings) else { return }
+    private static func write(_ readings: [GlucoseReading], _ name: String) {
+        guard let url = file(name), let data = try? JSONEncoder().encode(readings) else { return }
         try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    // MARK: Imported sounds
+
+    static var customSounds: [AlertSound] {
+        get { decode("customSounds") ?? [] }
+        set { encode(newValue, "customSounds") }
     }
 
     static func eraseEverything() {
@@ -63,6 +82,8 @@ enum SharedStore {
         for key in ["hasAccount", "signInProblem", "settings", "alertState"] {
             defaults.removeObject(forKey: key)
         }
-        if let url = historyURL { try? FileManager.default.removeItem(at: url) }
+        for name in ["history.json", "recent.json"] {
+            if let url = file(name) { try? FileManager.default.removeItem(at: url) }
+        }
     }
 }

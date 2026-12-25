@@ -43,15 +43,31 @@ struct NightlightApp: App {
 
 struct RootView: View {
     @Environment(Monitor.self) private var monitor
+    @State private var tab = RootView.firstTab
+
+    enum Screen: Hashable { case now, trends, settings }
+
+    init() {}
+
+    private static var firstTab: Screen {
+        #if DEBUG
+        switch Demo.requested?.screen {
+        case "trends": return .trends
+        case "settings": return .settings
+        default: break
+        }
+        #endif
+        return .now
+    }
 
     var body: some View {
         if monitor.hasAccount {
             // The system tab bar provides Liquid Glass and moves itself to suit
             // the outer and inner displays.
-            TabView {
-                Tab("Now", systemImage: "drop.fill") { NowView() }
-                Tab("Trends", systemImage: "chart.xyaxis.line") { TrendsView() }
-                Tab("Settings", systemImage: "gearshape.fill") { SettingsView() }
+            TabView(selection: $tab) {
+                Tab("Now", systemImage: "drop.fill", value: Screen.now) { NowView() }
+                Tab("Trends", systemImage: "chart.xyaxis.line", value: Screen.trends) { TrendsView() }
+                Tab("Settings", systemImage: "gearshape.fill", value: Screen.settings) { SettingsView() }
             }
         } else {
             SignInView()

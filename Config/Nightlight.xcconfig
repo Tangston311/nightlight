@@ -2,3 +2,7 @@
 // Change this if Xcode says the bundle identifier isn't available.
 NL_BUNDLE_ID = com.guthrieboone.nightlight
 NL_APP_GROUP = group.$(NL_BUNDLE_ID)
+
+// After Apple approves critical alerts for this app, change this to
+// Config/App-Critical.entitlements. Before that, the app can't be signed with it.
+NL_APP_ENTITLEMENTS = Config/App.entitlements

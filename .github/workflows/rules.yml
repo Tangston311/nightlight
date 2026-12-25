@@ -15,7 +15,7 @@ jobs:
           swift --version
           mkdir -p /tmp/p/Sources/Nightlight /tmp/p/Tests/NightlightTests
           cd Shared
-          cp GlucoseReading.swift AlertEngine.swift ShareCredentials.swift DexcomShareClient.swift /tmp/p/Sources/Nightlight/
+          cp GlucoseReading.swift AlertEngine.swift AlertSound.swift HistoryOverlay.swift ShareCredentials.swift DexcomShareClient.swift /tmp/p/Sources/Nightlight/
           cp ../Tests/*.swift /tmp/p/Tests/NightlightTests/
           cd /tmp/p
           cat > Package.swift <<'P'

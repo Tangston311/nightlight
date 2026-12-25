@@ -23,7 +23,7 @@ final class Monitor {
 
     var settings: AlertSettings {
         didSet {
-            guard settings != oldValue else { return }
+            guard settings != oldValue, !isDemo else { return }
             SharedStore.settings = settings
             WidgetCenter.shared.reloadAllTimelines()
             if settings.noDataEnabled != oldValue.noDataEnabled
@@ -31,17 +31,34 @@ final class Monitor {
                 armNoDataWarning()
             }
             if settings.keepAwake != oldValue.keepAwake { updateKeepAwake() }
+            if settings.lowSnoozeMinutes != oldValue.lowSnoozeMinutes
+                || settings.highSnoozeMinutes != oldValue.highSnoozeMinutes {
+                Notifier.shared.updateSnoozeActions(settings)
+            }
         }
     }
 
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var inFlight: Task<TimeInterval, Never>?
     @ObservationIgnored private var failures = 0
+    @ObservationIgnored private let isDemo: Bool
     @ObservationIgnored private let keeper = BackgroundKeeper()
 
     var latest: GlucoseReading? { readings.last }
 
     private init() {
+        #if DEBUG
+        if let demo = Demo.requested {
+            isDemo = true
+            readings = demo.readings
+            hasAccount = true
+            alertState = AlertState()
+            settings = demo.settings
+            status = .ok
+            return
+        }
+        #endif
+        isDemo = false
         readings = SharedStore.loadHistory()
         hasAccount = SharedStore.hasAccount
         alertState = SharedStore.alertState
@@ -90,7 +107,7 @@ final class Monitor {
     // MARK: Checking
 
     func start() {
-        guard hasAccount, loop == nil else { return }
+        guard hasAccount, loop == nil, !isDemo else { return }
         updateKeepAwake()
         loop = Task { [weak self] in
             while !Task.isCancelled {
@@ -108,6 +125,7 @@ final class Monitor {
 
     /// Returns the seconds to wait before the next check.
     func refresh() async -> TimeInterval {
+        if isDemo { return 3600 }
         if let inFlight { return await inFlight.value }
         let task = Task { await self.performRefresh() }
         inFlight = task
@@ -130,7 +148,7 @@ final class Monitor {
             // The person may have signed out while the request was running.
             guard hasAccount else { return 3600 }
             failures = 0
-            absorb(fetched)
+            await absorb(fetched)
             status = readings.isEmpty ? .noReadings : .ok
             return AlertEngine.nextCheck(after: latest, now: .now)
         } catch let error as ShareError where error.mustStop {
@@ -144,7 +162,7 @@ final class Monitor {
         }
     }
 
-    private func absorb(_ fetched: [GlucoseReading]) {
+    private func absorb(_ fetched: [GlucoseReading]) async {
         let previous = latest?.date
         readings = readings.merged(with: fetched, keepingDays: SharedStore.historyDays)
 
@@ -158,7 +176,7 @@ final class Monitor {
         let before = alertState
         let alert = AlertEngine.evaluate(latest, now: .now, settings: settings, state: &alertState)
         if alertState != before { SharedStore.alertState = alertState }
-        if let alert { sound(alert, latest) }
+        if let alert { await sound(alert, latest) }
     }
 
     // MARK: Alerts
@@ -168,20 +186,58 @@ final class Monitor {
         return AlertEngine.active(latest, settings: settings).first
     }
 
-    func snooze(_ kind: AlertKind, minutes: Int) {
-        let allowed = kind == .urgentLow ? min(minutes, 30) : minutes
-        alertState.snoozedUntil[kind] = Date.now.addingTimeInterval(Double(allowed) * 60)
-        SharedStore.alertState = alertState
+    func snooze(_ kind: AlertKind) {
+        AlertEngine.snooze(kind, now: .now, settings: settings, state: &alertState)
+        if !isDemo { SharedStore.alertState = alertState }
         UrgentAlarm.stop()
+        Notifier.shared.clearGlucoseAlerts()
     }
 
-    private func sound(_ kind: AlertKind, _ reading: GlucoseReading) {
-        Notifier.shared.post(kind, reading: reading, settings: settings)
-        let wantsAlarm = (kind == .urgentLow && settings.alarmForUrgentLow)
-            || (kind == .low && settings.alarmForLow)
-        if wantsAlarm {
+    func endSnooze(_ kind: AlertKind) {
+        AlertEngine.endSnooze(kind, state: &alertState)
+        if !isDemo { SharedStore.alertState = alertState }
+        checkNow()
+    }
+
+    private func sound(_ kind: AlertKind, _ reading: GlucoseReading) async {
+        let style = settings.style(kind)
+        let text = AlertEngine.spokenText(kind, reading, unit: settings.unit)
+        let fileName = await AlertAudio.fileName(for: style, kind: kind, saying: text)
+        let critical = style.critical ? await Notifier.shared.criticalAllowed() : false
+        // Making the voice takes a moment, and Snooze may have been tapped meanwhile.
+        guard alertState.snoozeEnd(kind, now: .now) == nil else { return }
+
+        let useAlarm = style.critical && !critical && UrgentAlarm.isAllowed
+        // The notification always makes a sound itself, in case the alarm doesn't start.
+        Notifier.shared.post(kind, reading: reading, settings: settings,
+                             fileName: useAlarm ? nil : fileName, critical: critical)
+        if useAlarm {
             let title = "\(kind.title): \(settings.unit.string(reading.value)), \(reading.trend.words)"
-            Task { await UrgentAlarm.sound(title: title) }
+            await UrgentAlarm.sound(title: title, kind: kind, fileName: fileName,
+                                    snoozeMinutes: settings.snoozeMinutes(kind))
+        }
+    }
+
+    /// Sends exactly what a real alert would, after enough time to lock the phone.
+    func test(_ kind: AlertKind) async {
+        let value = switch kind {
+        case .urgentLow: settings.urgentLow
+        case .low, .fallingFast: settings.low
+        case .high, .risingFast: settings.high
+        case .veryHigh: settings.veryHigh
+        }
+        let example = GlucoseReading(value: value, trend: kind.isLowSide ? .singleDown : .singleUp, date: .now)
+        let style = settings.style(kind)
+        let text = AlertEngine.spokenText(kind, example, unit: settings.unit)
+        let fileName = await AlertAudio.fileName(for: style, kind: kind, saying: text)
+        let critical = style.critical ? await Notifier.shared.criticalAllowed() : false
+        let useAlarm = style.critical && !critical && UrgentAlarm.isAllowed
+        if useAlarm {
+            await UrgentAlarm.sound(title: "Test: \(kind.title)", kind: kind, fileName: fileName,
+                                    snoozeMinutes: settings.snoozeMinutes(kind), isTest: true)
+        } else {
+            Notifier.shared.post(kind, reading: example, settings: settings,
+                                 fileName: fileName, critical: critical, testDelay: 8)
         }
     }
 

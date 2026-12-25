@@ -10,16 +10,29 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     func install() {
         center.delegate = self
-        let half = UNNotificationAction(identifier: "snooze-30", title: "Snooze 30 minutes")
-        let hour = UNNotificationAction(identifier: "snooze-60", title: "Snooze 1 hour")
-        center.setNotificationCategories([
-            UNNotificationCategory(identifier: "urgent", actions: [half], intentIdentifiers: []),
-            UNNotificationCategory(identifier: "glucose", actions: [half, hour], intentIdentifiers: []),
-        ])
+        updateSnoozeActions(SharedStore.settings)
+    }
+
+    /// The Snooze button on each notification shows the length chosen in Settings.
+    func updateSnoozeActions(_ settings: AlertSettings) {
+        func category(_ id: String, _ minutes: Int) -> UNNotificationCategory {
+            let action = UNNotificationAction(identifier: "snooze", title: "Snooze \(minutes) minutes",
+                                              icon: UNNotificationActionIcon(systemImageName: "moon.zzz.fill"))
+            return UNNotificationCategory(identifier: id, actions: [action], intentIdentifiers: [])
+        }
+        center.setNotificationCategories([category("low-side", settings.lowSnoozeMinutes),
+                                          category("high-side", settings.highSnoozeMinutes)])
     }
 
     func requestPermission() async -> Bool {
-        (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+        let allowed = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+        // Shows a second prompt only in builds that Apple has approved for critical alerts.
+        _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge, .criticalAlert])
+        return allowed
+    }
+
+    func criticalAllowed() async -> Bool {
+        await center.notificationSettings().criticalAlertSetting == .enabled
     }
 
     func isAllowed() async -> Bool {
@@ -27,19 +40,38 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         return settings.authorizationStatus == .authorized && settings.soundSetting == .enabled
     }
 
-    func post(_ kind: AlertKind, reading: GlucoseReading, settings: AlertSettings) {
+    func post(_ kind: AlertKind, reading: GlucoseReading, settings: AlertSettings,
+              fileName: String?, critical: Bool, testDelay: TimeInterval? = nil) {
         let content = UNMutableNotificationContent()
-        let name = settings.displayName.isEmpty ? "" : "\(settings.displayName): "
-        content.title = "\(name)\(kind.title), \(settings.unit.string(reading.value))"
+        let person = settings.displayName.isEmpty ? "" : "\(settings.displayName): "
+        content.title = "\(testDelay == nil ? "" : "Test: ")\(person)\(kind.title), \(settings.unit.string(reading.value))"
         content.body = "\(reading.trend.words.capitalized) at \(reading.date.formatted(date: .omitted, time: .shortened))."
-        content.sound = .default
-        content.interruptionLevel = .timeSensitive
+        let name = fileName.map { UNNotificationSoundName($0) }
+        if critical {
+            content.sound = name.map { .criticalSoundNamed($0, withAudioVolume: 1) } ?? .defaultCritical
+            content.interruptionLevel = .critical
+        } else {
+            content.sound = name.map { UNNotificationSound(named: $0) } ?? .default
+            content.interruptionLevel = .timeSensitive
+        }
         content.relevanceScore = kind == .urgentLow ? 1 : 0.8
         content.threadIdentifier = "glucose"
-        content.categoryIdentifier = kind == .urgentLow ? "urgent" : "glucose"
-        content.userInfo = ["kind": kind.rawValue]
+        content.categoryIdentifier = kind.isLowSide ? "low-side" : "high-side"
+        // A test carries no kind, so snoozing it can't silence real alerts.
+        if testDelay == nil { content.userInfo = ["kind": kind.rawValue] }
+        let trigger = testDelay.map { UNTimeIntervalNotificationTrigger(timeInterval: $0, repeats: false) }
         // A new identifier each time, so a repeat always makes a sound.
-        center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: trigger))
+    }
+
+    /// Removes glucose alerts already on screen, once they've been dealt with.
+    func clearGlucoseAlerts() {
+        Task {
+            let ids = await center.deliveredNotifications()
+                .filter { $0.request.content.threadIdentifier == "glucose" }
+                .map(\.request.identifier)
+            center.removeDeliveredNotifications(withIdentifiers: ids)
+        }
     }
 
     func postSignInProblem() {
@@ -49,16 +81,6 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         content.sound = .default
         content.interruptionLevel = .timeSensitive
         center.add(UNNotificationRequest(identifier: "sign-in", content: content, trigger: nil))
-    }
-
-    func postTest() {
-        let content = UNMutableNotificationContent()
-        content.title = "Test alert"
-        content.body = "If you heard this with the phone locked, alerts can reach you."
-        content.sound = .default
-        content.interruptionLevel = .timeSensitive
-        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 8, repeats: false)
-        center.add(UNNotificationRequest(identifier: "test", content: content, trigger: trigger))
     }
 
     // MARK: No-data warning
@@ -101,8 +123,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let action = response.actionIdentifier
         Task { @MainActor in
             if let kind {
-                if action == "snooze-30" { Monitor.shared.snooze(kind, minutes: 30) }
-                if action == "snooze-60" { Monitor.shared.snooze(kind, minutes: 60) }
+                if action == "snooze" { Monitor.shared.snooze(kind) }
             }
             completionHandler()
         }

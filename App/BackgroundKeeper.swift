@@ -57,20 +57,5 @@ final class BackgroundKeeper {
         })
     }
 
-    /// Ten seconds of 8 kHz, 16-bit mono silence as a WAV file.
-    private static let silence: Data = {
-        let rate: UInt32 = 8_000
-        let byteCount = rate * 2 * 10
-        var wav = Data()
-        func text(_ value: String) { wav.append(contentsOf: Array(value.utf8)) }
-        func number<T: FixedWidthInteger>(_ value: T) {
-            withUnsafeBytes(of: value.littleEndian) { wav.append(contentsOf: $0) }
-        }
-        text("RIFF"); number(36 + byteCount); text("WAVE")
-        text("fmt "); number(UInt32(16)); number(UInt16(1)); number(UInt16(1))
-        number(rate); number(rate * 2); number(UInt16(2)); number(UInt16(16))
-        text("data"); number(byteCount)
-        wav.append(Data(count: Int(byteCount)))
-        return wav
-    }()
+    private static let silence = Samples.wav([Float](repeating: 0, count: 80_000), rate: 8_000)
 }

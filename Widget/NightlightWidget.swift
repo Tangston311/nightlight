@@ -49,12 +49,12 @@ struct GlucoseProvider: TimelineProvider {
     func placeholder(in context: Context) -> GlucoseEntry { Self.sample }
 
     func getSnapshot(in context: Context, completion: @escaping (GlucoseEntry) -> Void) {
-        completion(context.isPreview ? Self.sample : Self.entry(at: .now, SharedStore.loadHistory()))
+        completion(context.isPreview ? Self.sample : Self.entry(at: .now, SharedStore.loadRecent()))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<GlucoseEntry>) -> Void) {
         Task {
-            var readings = SharedStore.loadHistory()
+            var readings = SharedStore.loadRecent()
             // Ask Dexcom only if the app hasn't already saved a recent reading.
             if SharedStore.hasAccount, (readings.last?.age(at: .now) ?? .infinity) > 5 * 60,
                let fetched = try? await GlucoseService.fetch(minutes: 6 * 60) {

@@ -104,6 +104,7 @@ enum GlucoseZone: String, Sendable {
     case low = "Low"
     case inRange = "In range"
     case high = "High"
+    case veryHigh = "Very high"
 }
 
 extension Array where Element == GlucoseReading {

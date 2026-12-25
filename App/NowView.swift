@@ -4,17 +4,20 @@ struct NowView: View {
     @Environment(Monitor.self) private var monitor
     @Environment(\.horizontalSizeClass) private var horizontal
     @Environment(\.verticalSizeClass) private var vertical
-    @State private var hours = 6
+    @AppStorage("graphHours") private var hours = 6
+    @AppStorage("graphOverlay") private var overlay = OverlayPeriod.off
+
+    init() {}
 
     var body: some View {
         NavigationStack {
             // Redraws every 15 seconds so an old reading can't keep looking new.
             TimelineView(.periodic(from: .now, by: 15)) { context in
-                if horizontal == .regular && vertical == .regular {
-                    unfolded(now: context.date)
-                } else {
-                    folded(now: context.date)
+                let now = context.date
+                Group {
+                    if horizontal == .regular && vertical == .regular { unfolded(now) } else { folded(now) }
                 }
+                .background { ZoneBackground(zone: currentZone(now)) }
             }
             .navigationTitle(monitor.settings.displayName.isEmpty ? "Nightlight" : monitor.settings.displayName)
             .navigationBarTitleDisplayMode(.inline)
@@ -26,50 +29,73 @@ struct NowView: View {
         }
     }
 
+    private func currentZone(_ now: Date) -> GlucoseZone? {
+        monitor.latest.flatMap { $0.isStale(at: now) ? nil : monitor.settings.zone($0.value) }
+    }
+
     /// Outer display, and any other iPhone.
-    private func folded(now: Date) -> some View {
+    private func folded(_ now: Date) -> some View {
         ScrollView {
-            VStack(spacing: 20) {
+            VStack(spacing: 24) {
                 StatusBanner()
                 ReadingHero(now: now)
-                AlertBanner(now: now)
-                chart(now: now).frame(height: 280)
+                GraphCard(hours: $hours, overlay: $overlay, now: now, height: 260)
+                DaySummary(now: now)
             }
-            .padding()
+            .padding(.horizontal)
+            .padding(.bottom)
         }
         .refreshable { _ = await monitor.refresh() }
+        // Within thumb reach, just above the tab bar.
+        .safeAreaInset(edge: .bottom) { SnoozeControl(now: now).padding(.horizontal).padding(.bottom, 8) }
     }
 
     /// Inner display. Two equal halves keep content off the fold.
-    private func unfolded(now: Date) -> some View {
+    private func unfolded(_ now: Date) -> some View {
         HStack(spacing: 40) {
-            VStack(spacing: 20) {
+            VStack(spacing: 24) {
                 StatusBanner()
                 Spacer(minLength: 0)
                 ReadingHero(now: now)
-                AlertBanner(now: now)
                 Spacer(minLength: 0)
+                DaySummary(now: now)
+                SnoozeControl(now: now)
             }
             .frame(maxWidth: .infinity)
-            chart(now: now).frame(maxWidth: .infinity)
+            GraphCard(hours: $hours, overlay: $overlay, now: now, height: nil)
+                .frame(maxWidth: .infinity)
         }
         .padding()
+        .frame(maxHeight: .infinity)
     }
+}
 
-    private func chart(now: Date) -> some View {
-        VStack(spacing: 12) {
-            Picker("Time shown", selection: $hours) {
-                ForEach([3, 6, 12, 24], id: \.self) { Text("\($0)h").tag($0) }
-            }
-            .pickerStyle(.segmented)
-            GlucoseChart(readings: monitor.readings, settings: monitor.settings, hours: hours, now: now)
+/// A soft wash of the current zone's color behind everything.
+private struct ZoneBackground: View {
+    @Environment(\.colorScheme) private var scheme
+    let zone: GlucoseZone?
+
+    init(zone: GlucoseZone?) { self.zone = zone }
+
+    var body: some View {
+        let tint = zone?.color ?? .gray
+        let strength = scheme == .dark ? 0.34 : 0.26
+        ZStack {
+            Color(.systemBackground)
+            MeshGradient(width: 3, height: 3,
+                         points: [[0, 0], [0.5, 0], [1, 0], [0, 0.4], [0.6, 0.35], [1, 0.45], [0, 1], [0.5, 1], [1, 1]],
+                         colors: [tint.opacity(strength), tint.opacity(strength * 0.7), tint.opacity(strength * 0.3),
+                                  tint.opacity(strength * 0.5), tint.opacity(strength * 0.25), tint.opacity(strength * 0.4),
+                                  .clear, .clear, .clear])
         }
+        .ignoresSafeArea()
+        .animation(.easeInOut(duration: 0.8), value: zone)
     }
 }
 
 struct ReadingHero: View {
     @Environment(Monitor.self) private var monitor
-    @ScaledMetric(relativeTo: .largeTitle) private var numberSize = 96.0
+    @ScaledMetric(relativeTo: .largeTitle) private var numberSize = 112.0
     let now: Date
 
     init(now: Date) { self.now = now }
@@ -78,77 +104,180 @@ struct ReadingHero: View {
         if let reading = monitor.latest {
             let stale = reading.isStale(at: now)
             let zone = monitor.settings.zone(reading.value)
-            VStack(spacing: 6) {
-                HStack(alignment: .center, spacing: 12) {
+            VStack(spacing: 4) {
+                HStack(spacing: 14) {
                     Text(monitor.settings.unit.string(reading.value))
-                        .font(.system(size: numberSize, weight: .semibold, design: .rounded))
+                        .font(.system(size: numberSize, weight: .medium, design: .rounded))
                         .monospacedDigit()
                         .strikethrough(stale)
-                        .contentTransition(.numericText())
-                    if !stale {
+                        .contentTransition(.numericText(value: Double(reading.value)))
+                        .animation(.snappy, value: reading.value)
+                    if !stale, reading.trend.symbolName != nil {
                         TrendArrow(trend: reading.trend)
-                            .font(.system(size: numberSize * 0.42, weight: .semibold))
+                            .font(.system(size: numberSize * 0.32, weight: .bold))
+                            .foregroundStyle(zone.color)
                     }
                 }
                 .lineLimit(1)
                 .minimumScaleFactor(0.4)
-                .foregroundStyle(stale ? AnyShapeStyle(.secondary) : AnyShapeStyle(zone.color))
+                .foregroundStyle(stale ? .secondary : .primary)
 
-                Text(stale ? "Old reading, not current" : detail(reading, zone))
-                    .font(.headline)
+                Label(stale ? "Old reading, not current" : "\(zone.rawValue), \(reading.trend.words)",
+                      systemImage: stale ? "clock.badge.exclamationmark" : "circle.fill")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(stale ? AnyShapeStyle(.primary) : AnyShapeStyle(zone.color))
                 Text("\(reading.date, style: .relative) ago")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity)
+            .padding(.top, 8)
             .accessibilityElement(children: .combine)
         } else {
             ContentUnavailableView("No readings yet", systemImage: "drop",
                                    description: Text("The first reading appears here within a few minutes."))
         }
     }
-
-    private func detail(_ reading: GlucoseReading, _ zone: GlucoseZone) -> String {
-        var parts = [zone.rawValue, reading.trend.words]
-        if let delta = monitor.readings.latestDelta {
-            parts.append("\(monitor.settings.unit.delta(delta)) \(monitor.settings.unit.rawValue)")
-        }
-        return parts.joined(separator: " · ")
-    }
 }
 
-/// Shows what is alerting now and lets you snooze it.
-struct AlertBanner: View {
+/// One tap silences the current alert for the length set in Settings.
+struct SnoozeControl: View {
     @Environment(Monitor.self) private var monitor
     let now: Date
 
+    init(now: Date) { self.now = now }
+
     var body: some View {
-        if let kind = monitor.activeAlert {
-            let until = monitor.alertState.snoozedUntil[kind].flatMap { $0 > now ? $0 : nil }
-            HStack {
-                Label(kind.title, systemImage: "bell.badge.fill").font(.headline)
-                Spacer()
-                if let until {
-                    Text("Snoozed until \(until, style: .time)").font(.subheadline)
-                } else {
-                    Menu("Snooze") {
-                        Button("15 minutes") { monitor.snooze(kind, minutes: 15) }
-                        Button("30 minutes") { monitor.snooze(kind, minutes: 30) }
-                        if kind != .urgentLow {
-                            Button("1 hour") { monitor.snooze(kind, minutes: 60) }
-                            Button("2 hours") { monitor.snooze(kind, minutes: 120) }
+        if let latest = monitor.latest, !latest.isStale(at: now),
+           let kind = AlertEngine.active(latest, settings: monitor.settings).first {
+            Group {
+                if let end = monitor.alertState.snoozeEnd(kind, now: now) {
+                    HStack {
+                        Label {
+                            Text("\(kind.isLowSide ? "Low" : "High") alerts snoozed, \(Text(end, style: .timer)) left")
+                                .monospacedDigit()
+                        } icon: {
+                            Image(systemName: "moon.zzz.fill")
                         }
+                        Spacer()
+                        Button("End") { monitor.endSnooze(kind) }.fontWeight(.semibold)
                     }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 14)
+                    .glassEffect(.regular.interactive(), in: .capsule)
+                } else {
+                    Button { monitor.snooze(kind) } label: {
+                        Label("Snooze \(monitor.settings.snoozeMinutes(kind)) min", systemImage: "moon.zzz.fill")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .controlSize(.extraLarge)
+                    .tint(monitor.settings.zone(latest.value).color)
+                    .accessibilityHint("Silences \(kind.title.lowercased()) alerts")
                 }
             }
-            .padding()
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 24))
+            .sensoryFeedback(.success, trigger: monitor.alertState.snoozedUntil)
         }
+    }
+}
+
+struct GraphCard: View {
+    @Environment(Monitor.self) private var monitor
+    @Binding var hours: Int
+    @Binding var overlay: OverlayPeriod
+    let now: Date
+    let height: CGFloat?
+
+    init(hours: Binding<Int>, overlay: Binding<OverlayPeriod>, now: Date, height: CGFloat?) {
+        _hours = hours
+        _overlay = overlay
+        self.now = now
+        self.height = height
+    }
+
+    var body: some View {
+        let start = now.addingTimeInterval(-Double(hours) * 3600)
+        let history = HistoryOverlay(monitor.readings, period: overlay, from: start, to: now)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                Picker("Time shown", selection: $hours) {
+                    ForEach([3, 6, 12, 24], id: \.self) { Text("\($0)h").tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Menu {
+                    Picker("Compare with", selection: $overlay) {
+                        ForEach(OverlayPeriod.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                } label: {
+                    Label("Compare", systemImage: "square.2.layers.3d")
+                        .labelStyle(.iconOnly)
+                        .foregroundStyle(overlay == .off ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint))
+                }
+                .buttonStyle(.glass)
+            }
+            GlucoseChart(readings: monitor.readings, overlay: history, settings: monitor.settings, hours: hours, now: now)
+                .frame(height: height)
+                .frame(maxHeight: height == nil ? .infinity : nil)
+            if overlay != .off { caption(history) }
+        }
+        .padding()
+        .background(Color(.secondarySystemBackground).opacity(0.7), in: .rect(cornerRadius: 28))
+        .onChange(of: overlay) { _, period in
+            // Comparing days makes most sense across a whole one.
+            if period != .off { withAnimation { hours = 24 } }
+        }
+    }
+
+    private func caption(_ history: HistoryOverlay) -> some View {
+        let text = switch overlay {
+        case .off: ""
+        case .day:
+            history.isEmpty
+                ? "No readings saved for the day before yet. This fills in after a day of use."
+                : "Gray line: the same hours one day earlier."
+        case .week, .month:
+            history.isEmpty
+                ? "Needs at least \(HistoryOverlay.minimumDays) earlier days. \(history.daysFound) saved so far."
+                : "Gray: where most readings fell at each time, from \(history.daysFound) of the last \(overlay.days) days. The darker band holds the middle half."
+        }
+        return Text(text).font(.footnote).foregroundStyle(.secondary)
+    }
+}
+
+/// Three quick numbers for the last day.
+struct DaySummary: View {
+    @Environment(Monitor.self) private var monitor
+    let now: Date
+
+    init(now: Date) { self.now = now }
+
+    var body: some View {
+        let day = monitor.readings.filter { $0.date > now.addingTimeInterval(-86_400) }
+        let unit = monitor.settings.unit
+        if let summary = TrendSummary(day, settings: monitor.settings) {
+            HStack(alignment: .top) {
+                item("Last change", monitor.readings.latestDelta.map(unit.delta) ?? "–")
+                item("24h average", unit.threshold(summary.average))
+                item("In range", summary.inRange.formatted(.percent.precision(.fractionLength(0))))
+            }
+        }
+    }
+
+    private func item(_ name: String, _ value: String) -> some View {
+        VStack(spacing: 2) {
+            Text(value).font(.system(.title2, design: .rounded, weight: .semibold)).monospacedDigit()
+            Text(name).font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
     }
 }
 
 struct StatusBanner: View {
     @Environment(Monitor.self) private var monitor
+
+    init() {}
 
     var body: some View {
         switch monitor.status {

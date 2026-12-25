@@ -25,7 +25,35 @@ jobs:
           ID=$(xcrun simctl list devices available | grep 'iPhone Duo' | grep -oE '[0-9A-F-]{36}' | head -1)
           test -n "$ID" || { echo "::error::No iPhone Duo simulator found"; xcrun simctl list devices available; exit 1; }
           xcodebuild test -project Nightlight.xcodeproj -scheme Nightlight \
-            -destination "id=$ID" CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log
+            -derivedDataPath /tmp/dd -destination "id=$ID" CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log
+          echo "DUO=$ID" >> "$GITHUB_ENV"
+      - name: Take screenshots with made-up readings
+        run: |
+          mkdir -p shots
+          xcrun simctl bootstatus "$DUO" -b
+          APP=/tmp/dd/Build/Products/Debug-iphonesimulator/Nightlight.app
+          BID=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")
+          xcrun simctl install "$DUO" "$APP"
+          shot() {
+            name=$1; shift
+            xcrun simctl terminate "$DUO" "$BID" 2>/dev/null || true
+            xcrun simctl launch "$DUO" "$BID" "$@"
+            sleep 8
+            xcrun simctl io "$DUO" screenshot "shots/$name.png"
+          }
+          xcrun simctl ui "$DUO" appearance light
+          shot now -demo now -graphHours 6 -graphOverlay None
+          shot low -demo low -graphHours 6 -graphOverlay None
+          shot day -demo now -graphHours 24 -graphOverlay "Prior day"
+          shot month -demo now -graphHours 24 -graphOverlay "Prior month"
+          shot trends -demo trends
+          shot settings -demo settings
+          xcrun simctl ui "$DUO" appearance dark
+          shot week-dark -demo now -graphHours 24 -graphOverlay "Prior week"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: shots
       - name: Show errors
         if: failure()
         run: grep -E "error:|failed" build.log | sort -u | head -60 || true
