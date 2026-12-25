@@ -73,7 +73,8 @@ struct HistoryOverlay: Equatable, Sendable {
                 moved.append((time + Double(shift) * day, Double(reading.value), shift))
             }
         }
-        daysFound = Set(moved.map(\.day)).count
+        // The margin only smooths the graph's edges, so it doesn't count as history.
+        daysFound = Set(moved.filter { $0.wall >= first && $0.wall < last }.map(\.day)).count
 
         if period == .day {
             var segment = 0
