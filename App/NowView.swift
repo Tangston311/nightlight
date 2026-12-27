@@ -50,23 +50,26 @@ struct NowView: View {
         .safeAreaInset(edge: .bottom) { SnoozeControl(now: now).padding(.horizontal).padding(.bottom, 8) }
     }
 
-    /// Inner display. Two equal halves keep content off the fold.
+    /// Inner display, either way up: the reading at the top left, with the graph
+    /// taking the full width and all the height that's left.
     private func unfolded(_ now: Date) -> some View {
-        HStack(spacing: 40) {
-            VStack(spacing: 24) {
-                StatusBanner()
-                Spacer(minLength: 0)
-                ReadingHero(now: now)
-                Spacer(minLength: 0)
-                DaySummary(now: now)
-                SnoozeControl(now: now)
+        VStack(alignment: .leading, spacing: 20) {
+            StatusBanner()
+            HStack(alignment: .center, spacing: 32) {
+                ReadingHero(now: now, alignment: .leading)
+                    .layoutPriority(1)
+                VStack(spacing: 16) {
+                    DaySummary(now: now)
+                    SnoozeControl(now: now)
+                }
+                .frame(maxWidth: 380)
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
-            .frame(maxWidth: .infinity)
             GraphCard(hours: $hours, overlay: $overlay, now: now, height: nil)
-                .frame(maxWidth: .infinity)
         }
-        .padding()
-        .frame(maxHeight: .infinity)
+        .padding(.horizontal)
+        .padding(.bottom)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }
 
@@ -97,14 +100,18 @@ struct ReadingHero: View {
     @Environment(Monitor.self) private var monitor
     @ScaledMetric(relativeTo: .largeTitle) private var numberSize = 112.0
     let now: Date
+    let alignment: HorizontalAlignment
 
-    init(now: Date) { self.now = now }
+    init(now: Date, alignment: HorizontalAlignment = .center) {
+        self.now = now
+        self.alignment = alignment
+    }
 
     var body: some View {
         if let reading = monitor.latest {
             let stale = reading.isStale(at: now)
             let zone = monitor.settings.zone(reading.value)
-            VStack(spacing: 4) {
+            VStack(alignment: alignment, spacing: 4) {
                 HStack(spacing: 14) {
                     Text(monitor.settings.unit.string(reading.value))
                         .font(.system(size: numberSize, weight: .medium, design: .rounded))
@@ -130,8 +137,8 @@ struct ReadingHero: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.top, 8)
+            .frame(maxWidth: alignment == .center ? .infinity : nil)
+            .padding(.top, alignment == .center ? 8 : 0)
             .accessibilityElement(children: .combine)
         } else {
             ContentUnavailableView("No readings yet", systemImage: "drop",
@@ -205,6 +212,8 @@ struct GraphCard: View {
                     ForEach([3, 6, 12, 24], id: \.self) { Text("\($0)h").tag($0) }
                 }
                 .pickerStyle(.segmented)
+                .frame(maxWidth: 420)
+                Spacer(minLength: 0)
                 Menu {
                     Picker("Compare with", selection: $overlay) {
                         ForEach(OverlayPeriod.allCases) { Text($0.rawValue).tag($0) }
@@ -216,7 +225,8 @@ struct GraphCard: View {
                 }
                 .buttonStyle(.glass)
             }
-            GlucoseChart(readings: monitor.readings, overlay: history, settings: monitor.settings, hours: hours, now: now)
+            GlucoseChart(readings: monitor.readings, overlay: history, settings: monitor.settings, hours: hours, now: now,
+                         isWide: height == nil)
                 .frame(height: height)
                 .frame(maxHeight: height == nil ? .infinity : nil)
             if overlay != .off { caption(history) }

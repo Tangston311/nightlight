@@ -25,3 +25,23 @@ struct TrendArrow: View {
         }
     }
 }
+
+/// The widget's version of the app's background: the zone's color, fading out.
+struct ZoneFade: View {
+    @Environment(\.colorScheme) private var scheme
+    let zone: GlucoseZone?
+
+    init(zone: GlucoseZone?) { self.zone = zone }
+
+    var body: some View {
+        let tint = zone?.color ?? .gray
+        let strength = scheme == .dark ? 0.55 : 0.45
+        ZStack {
+            Color(.systemBackground)
+            LinearGradient(stops: [.init(color: tint.opacity(strength), location: 0),
+                                   .init(color: tint.opacity(strength * 0.45), location: 0.45),
+                                   .init(color: tint.opacity(0.05), location: 1)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+        }
+    }
+}

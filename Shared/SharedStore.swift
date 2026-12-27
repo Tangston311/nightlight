@@ -70,6 +70,35 @@ enum SharedStore {
         try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
+    // MARK: Widget updates
+    // The app writes the first two and the widget writes the rest.
+
+    /// The app's last successful check, which tells the widget the app is awake.
+    static var lastAppCheck: Date? {
+        get { defaults.object(forKey: "lastAppCheck") as? Date }
+        set { defaults.set(newValue, forKey: "lastAppCheck") }
+    }
+
+    static var widgetRequests: [Date] {
+        get { defaults.array(forKey: "widgetRequests") as? [Date] ?? [] }
+        set { defaults.set(lastDay(newValue), forKey: "widgetRequests") }
+    }
+
+    static var widgetUpdates: [Date] {
+        get { defaults.array(forKey: "widgetUpdates") as? [Date] ?? [] }
+        set { defaults.set(lastDay(newValue), forKey: "widgetUpdates") }
+    }
+
+    /// Why the widget's own request to Dexcom last failed, if it did.
+    static var widgetProblem: String? {
+        get { defaults.string(forKey: "widgetProblem") }
+        set { defaults.set(newValue, forKey: "widgetProblem") }
+    }
+
+    private static func lastDay(_ dates: [Date]) -> [Date] {
+        dates.filter { $0 > Date.now.addingTimeInterval(-86_400) }
+    }
+
     // MARK: Imported sounds
 
     static var customSounds: [AlertSound] {
@@ -79,7 +108,8 @@ enum SharedStore {
 
     static func eraseEverything() {
         CredentialStore.erase()
-        for key in ["hasAccount", "signInProblem", "settings", "alertState"] {
+        for key in ["hasAccount", "signInProblem", "settings", "alertState",
+                    "lastAppCheck", "widgetRequests", "widgetUpdates", "widgetProblem"] {
             defaults.removeObject(forKey: key)
         }
         for name in ["history.json", "recent.json"] {

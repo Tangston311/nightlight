@@ -46,6 +46,8 @@ struct SettingsView: View {
                     Text("Background checking uses extra battery. Without it, iOS decides when the app may check, and alerts can be very late. Swiping the app away stops it.")
                 }
 
+                WidgetStatusSection()
+
                 Section {
                     Button("Sign in again") { showingSignIn = true }
                     Button("Sign out and erase data", role: .destructive) { confirmingSignOut = true }
@@ -109,5 +111,32 @@ struct SettingsView: View {
         Stepper(value: value, in: range, step: 5) {
             LabeledContent(title, value: "\(value.wrappedValue) min")
         }
+    }
+}
+
+/// Shows whether the app is awake and whether iOS is allowing widget updates.
+private struct WidgetStatusSection: View {
+    init() {}
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 15)) { _ in
+            Section {
+                row("App last checked", SharedStore.lastAppCheck)
+                row("Widget last updated", SharedStore.widgetUpdates.last)
+                LabeledContent("Updates in the last day",
+                               value: "\(SharedStore.widgetUpdates.count), app asked for \(SharedStore.widgetRequests.count)")
+                if let problem = SharedStore.widgetProblem {
+                    LabeledContent("Widget's last problem", value: problem)
+                }
+            } header: {
+                Text("Widget")
+            } footer: {
+                Text("iOS decides how often a widget may update. The refresh button on the widget always works.")
+            }
+        }
+    }
+
+    private func row(_ title: String, _ date: Date?) -> some View {
+        LabeledContent(title, value: date?.formatted(date: .omitted, time: .shortened) ?? "Not yet")
     }
 }

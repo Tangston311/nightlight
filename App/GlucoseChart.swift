@@ -7,17 +7,22 @@ struct GlucoseChart: View {
     let settings: AlertSettings
     let hours: Int
     let now: Date
+    let isWide: Bool
     @State private var selectedDate: Date?
 
-    init(readings: [GlucoseReading], overlay: HistoryOverlay, settings: AlertSettings, hours: Int, now: Date) {
+    init(readings: [GlucoseReading], overlay: HistoryOverlay, settings: AlertSettings, hours: Int, now: Date,
+         isWide: Bool = false) {
         self.readings = readings
         self.overlay = overlay
         self.settings = settings
         self.hours = hours
         self.now = now
+        self.isWide = isWide
     }
 
     private var start: Date { now.addingTimeInterval(-Double(hours) * 3600) }
+    /// A little room after the newest reading, so its dot isn't cut in half.
+    private var end: Date { now.addingTimeInterval(Double(hours) * 90) }
 
     var body: some View {
         let unit = settings.unit
@@ -35,12 +40,12 @@ struct GlucoseChart: View {
             readingMarks(visible)
             if let selected = nearest(in: visible) { selectionMarks(selected) }
         }
-        .chartXScale(domain: start...now)
+        .chartXScale(domain: start...end)
         .chartYScale(domain: unit.plot(40)...plot(top))
         .chartPlotStyle { $0.clipped() }
         .chartXSelection(value: $selectedDate)
         .chartXAxis {
-            AxisMarks(values: .automatic(desiredCount: 4)) { _ in
+            AxisMarks(values: .automatic(desiredCount: isWide ? 8 : 4)) { _ in
                 AxisGridLine().foregroundStyle(.quaternary)
                 AxisValueLabel(format: .dateTime.hour())
             }
@@ -68,7 +73,7 @@ struct GlucoseChart: View {
 
     @ChartContentBuilder
     private var rangeMarks: some ChartContent {
-        RectangleMark(xStart: .value("Start", start), xEnd: .value("End", now),
+        RectangleMark(xStart: .value("Start", start), xEnd: .value("End", end),
                       yStart: .value("Low", settings.unit.plot(settings.low)),
                       yEnd: .value("High", settings.unit.plot(settings.high)))
             .foregroundStyle(GlucoseZone.inRange.color.opacity(0.08))
@@ -119,7 +124,7 @@ struct GlucoseChart: View {
         ForEach(visible) { reading in
             PointMark(x: .value("Time", reading.date), y: .value("Glucose", settings.unit.plot(reading.value)))
                 .foregroundStyle(settings.zone(reading.value).color)
-                .symbolSize(hours <= 6 ? 34 : 16)
+                .symbolSize((hours <= 6 ? 34 : 16) * (isWide ? 1.6 : 1))
         }
     }
 

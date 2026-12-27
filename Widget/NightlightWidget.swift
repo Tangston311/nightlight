@@ -15,8 +15,7 @@ struct GlucoseWidget: Widget {
                 // The system removes this background and supplies Liquid Glass when
                 // the Home Screen is set to Clear or Tinted.
                 .containerBackground(for: .widget) {
-                    LinearGradient(colors: [Color(.systemBackground), Color(.secondarySystemBackground)],
-                                   startPoint: .top, endPoint: .bottom)
+                    ZoneFade(zone: entry.isStale ? nil : entry.zone)
                 }
         }
         .configurationDisplayName("Glucose")
@@ -43,6 +42,7 @@ struct GlucoseEntry: TimelineEntry {
 
     var latest: GlucoseReading? { readings.last }
     var isStale: Bool { latest?.isStale(at: date) ?? true }
+    var zone: GlucoseZone? { latest.map { settings.zone($0.value) } }
 }
 
 struct GlucoseProvider: TimelineProvider {
@@ -56,10 +56,16 @@ struct GlucoseProvider: TimelineProvider {
         Task {
             var readings = SharedStore.loadRecent()
             // Ask Dexcom only if the app hasn't already saved a recent reading.
-            if SharedStore.hasAccount, (readings.last?.age(at: .now) ?? .infinity) > 5 * 60,
-               let fetched = try? await GlucoseService.fetch(minutes: 6 * 60) {
-                readings = readings.merged(with: fetched, keepingDays: 1)
+            if SharedStore.hasAccount, (readings.last?.age(at: .now) ?? .infinity) > 5 * 60 {
+                do {
+                    let fetched = try await GlucoseService.fetch(minutes: 6 * 60)
+                    readings = readings.merged(with: fetched, keepingDays: 1)
+                    SharedStore.widgetProblem = nil
+                } catch {
+                    SharedStore.widgetProblem = error.localizedDescription
+                }
             }
+            SharedStore.widgetUpdates.append(.now)
 
             let now = Date.now
             var entries = [Self.entry(at: now, readings)]
@@ -68,8 +74,18 @@ struct GlucoseProvider: TimelineProvider {
                 let expiry = latest.date.addingTimeInterval(GlucoseReading.staleAfter + 1)
                 entries.append(Self.entry(at: expiry, readings))
             }
-            completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(5 * 60))))
+            completion(Timeline(entries: entries, policy: .after(Self.nextUpdate(now: now, latest: readings.last))))
         }
+    }
+
+    /// iOS limits updates per day. While the app is awake it asks for one with every
+    /// reading, so the widget saves its own requests for when the app has stopped.
+    private static func nextUpdate(now: Date, latest: GlucoseReading?) -> Date {
+        if let check = SharedStore.lastAppCheck, now.timeIntervalSince(check) < 7 * 60 {
+            return now.addingTimeInterval(15 * 60)
+        }
+        let expected = latest?.date.addingTimeInterval(5 * 60 + 20) ?? now
+        return max(expected, now.addingTimeInterval(5 * 60))
     }
 
     private static func entry(at date: Date, _ readings: [GlucoseReading]) -> GlucoseEntry {
@@ -98,13 +114,12 @@ struct GlucoseWidgetView: View {
     let entry: GlucoseEntry
 
     private var unit: GlucoseUnit { entry.settings.unit }
-    private var zone: GlucoseZone? { entry.latest.map { entry.settings.zone($0.value) } }
+    private var zone: GlucoseZone? { entry.zone }
 
     /// Clear, Tinted and Lock Screen styles remove color, so the zone is always
     /// written out in words as well.
-    private var valueStyle: AnyShapeStyle {
-        if entry.isStale { return AnyShapeStyle(.secondary) }
-        guard renderingMode == .fullColor, let zone else { return AnyShapeStyle(.primary) }
+    private var zoneStyle: AnyShapeStyle {
+        guard renderingMode == .fullColor, !entry.isStale, let zone else { return AnyShapeStyle(.primary) }
         return AnyShapeStyle(zone.color)
     }
 
@@ -129,24 +144,36 @@ struct GlucoseWidgetView: View {
     // MARK: Home Screen
 
     private func small(_ latest: GlucoseReading) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            statusLabel
-            Spacer(minLength: 0)
-            value(latest, size: 52)
-            age(latest)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 0) {
+                value(latest, size: 42)
+                Spacer(minLength: 4)
+                refreshButton
+            }
+            // The clock time is always true, however long ago the widget was drawn.
+            Text("\(entry.isStale ? "Old" : zone?.rawValue ?? "") \(Text(latest.date, style: .time).foregroundStyle(.secondary))")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(zoneStyle)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            WidgetChart(entry: entry, hours: 3, fullColor: renderingMode == .fullColor, showsLevels: false)
+                .padding(.top, 8)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 
     private func medium(_ latest: GlucoseReading) -> some View {
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 2) {
-                statusLabel
+                HStack {
+                    statusLabel
+                    Spacer(minLength: 0)
+                    refreshButton
+                }
                 Spacer(minLength: 0)
                 value(latest, size: 46)
                 age(latest)
             }
-            .frame(width: 118, alignment: .leading)
+            .frame(width: 124, alignment: .leading)
             WidgetChart(entry: entry, hours: 3, fullColor: renderingMode == .fullColor)
         }
     }
@@ -160,19 +187,29 @@ struct GlucoseWidgetView: View {
                     age(latest)
                 }
                 Spacer()
-                Button(intent: RefreshIntent()) {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .buttonBorderShape(.circle)
-                .accessibilityLabel("Refresh")
+                refreshButton
             }
             WidgetChart(entry: entry, hours: 6, fullColor: renderingMode == .fullColor)
         }
     }
 
+    /// iOS always allows an update that comes from a tap.
+    private var refreshButton: some View {
+        Button(intent: RefreshIntent()) {
+            Image(systemName: "arrow.clockwise")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 30, height: 30, alignment: .topTrailing)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Refresh")
+    }
+
     private var statusLabel: some View {
-        Text(entry.isStale ? "No recent data" : (zone?.rawValue ?? ""))
+        Text(entry.isStale ? "Old reading" : (zone?.rawValue ?? ""))
             .font(.subheadline.weight(.semibold))
+            .foregroundStyle(zoneStyle)
             .lineLimit(1)
             .minimumScaleFactor(0.7)
     }
@@ -186,11 +223,12 @@ struct GlucoseWidgetView: View {
             if !entry.isStale {
                 TrendArrow(trend: latest.trend)
                     .font(.system(size: size * 0.42, weight: .semibold))
+                    .foregroundStyle(zoneStyle)
             }
         }
         .lineLimit(1)
         .minimumScaleFactor(0.5)
-        .foregroundStyle(valueStyle)
+        .foregroundStyle(entry.isStale ? .secondary : .primary)
         .widgetAccentable()
     }
 
@@ -245,6 +283,7 @@ struct WidgetChart: View {
     let entry: GlucoseEntry
     let hours: Int
     let fullColor: Bool
+    var showsLevels = true
 
     var body: some View {
         let unit = entry.settings.unit
@@ -253,7 +292,7 @@ struct WidgetChart: View {
         let top = max(entry.settings.high + 30, (visible.map(\.value).max() ?? 0) + 20)
 
         Chart {
-            RectangleMark(xStart: .value("Start", start), xEnd: .value("End", entry.date),
+            RectangleMark(xStart: .value("Start", start), xEnd: .value("End", entry.date.addingTimeInterval(Double(hours) * 120)),
                           yStart: .value("Low", unit.plot(entry.settings.low)),
                           yEnd: .value("High", unit.plot(entry.settings.high)))
                 .foregroundStyle(fullColor ? GlucoseZone.inRange.color.opacity(0.14) : Color.primary.opacity(0.12))
@@ -263,12 +302,14 @@ struct WidgetChart: View {
                     .foregroundStyle(fullColor ? entry.settings.zone(reading.value).color : Color.primary)
             }
         }
-        .chartXScale(domain: start...entry.date)
+        .chartXScale(domain: start...entry.date.addingTimeInterval(Double(hours) * 120))
         .chartYScale(domain: unit.plot(40)...unit.plot(top))
         .chartXAxis(.hidden)
         .chartYAxis {
-            AxisMarks(values: [entry.settings.low, entry.settings.high].map(unit.plot)) { _ in
-                AxisValueLabel()
+            if showsLevels {
+                AxisMarks(values: [entry.settings.low, entry.settings.high].map(unit.plot)) { _ in
+                    AxisValueLabel()
+                }
             }
         }
         .widgetAccentable()

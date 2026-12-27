@@ -148,6 +148,7 @@ final class Monitor {
             // The person may have signed out while the request was running.
             guard hasAccount else { return 3600 }
             failures = 0
+            SharedStore.lastAppCheck = .now
             await absorb(fetched)
             status = readings.isEmpty ? .noReadings : .ok
             return AlertEngine.nextCheck(after: latest, now: .now)
@@ -169,6 +170,7 @@ final class Monitor {
         if latest?.date != previous {
             SharedStore.saveHistory(readings)
             armNoDataWarning()
+            SharedStore.widgetRequests.append(.now)
             WidgetCenter.shared.reloadAllTimelines()
         }
 
