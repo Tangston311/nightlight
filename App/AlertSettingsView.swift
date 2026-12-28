@@ -83,15 +83,12 @@ struct AlertSettingsView: View {
 
     private func level(_ title: String, _ value: Binding<Int>, _ range: ClosedRange<Int>) -> some View {
         let unit = monitor.settings.unit
-        return Stepper(value: value, in: range, step: unit == .mgdl ? 5 : 2) {
-            LabeledContent(title, value: "\(unit.threshold(value.wrappedValue)) \(unit.rawValue)")
-        }
+        return AmountRow(title, text: "\(unit.threshold(value.wrappedValue)) \(unit.rawValue)",
+                         value: value, in: range, step: unit == .mgdl ? 5 : 2)
     }
 
     private func minutes(_ title: String, _ value: Binding<Int>, _ range: ClosedRange<Int>) -> some View {
-        Stepper(value: value, in: range, step: 5) {
-            LabeledContent(title, value: "\(value.wrappedValue) min")
-        }
+        AmountRow(title, text: "\(value.wrappedValue) min", value: value, in: range, step: 5)
     }
 }
 

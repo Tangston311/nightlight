@@ -81,14 +81,11 @@ struct GlucoseProvider: TimelineProvider {
         }
     }
 
-    /// iOS limits updates per day. While the app is awake it asks for one with every
-    /// reading, so the widget saves its own requests for when the app has stopped.
+    /// Asks for an update just after the next reading is due. iOS may make it wait,
+    /// unless WidgetKit Developer Mode is on.
     private static func nextUpdate(now: Date, latest: GlucoseReading?) -> Date {
-        if let check = SharedStore.lastAppCheck, now.timeIntervalSince(check) < 7 * 60 {
-            return now.addingTimeInterval(15 * 60)
-        }
-        let expected = latest?.date.addingTimeInterval(5 * 60 + 20) ?? now
-        return max(expected, now.addingTimeInterval(5 * 60))
+        let expected = latest?.date.addingTimeInterval(5 * 60 + 25) ?? now
+        return max(expected, now.addingTimeInterval(2 * 60))
     }
 
     private static func entry(at date: Date, _ readings: [GlucoseReading]) -> GlucoseEntry {

@@ -108,9 +108,7 @@ struct SettingsView: View {
     }
 
     private func minutes(_ title: String, _ value: Binding<Int>, _ range: ClosedRange<Int>) -> some View {
-        Stepper(value: value, in: range, step: 5) {
-            LabeledContent(title, value: "\(value.wrappedValue) min")
-        }
+        AmountRow(title, text: "\(value.wrappedValue) min", value: value, in: range, step: 5)
     }
 }
 
@@ -131,7 +129,7 @@ private struct WidgetStatusSection: View {
             } header: {
                 Text("Widget")
             } footer: {
-                Text("iOS decides how often a widget may update. The refresh button on the widget always works.")
+                Text("iOS decides how often a widget may update. To lift that limit on this phone, open the Settings app, then Developer, and turn on WidgetKit Developer Mode.")
             }
         }
     }

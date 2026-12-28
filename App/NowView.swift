@@ -33,20 +33,25 @@ struct NowView: View {
         monitor.latest.flatMap { $0.isStale(at: now) ? nil : monitor.settings.zone($0.value) }
     }
 
-    /// Outer display, and any other iPhone.
+    /// Outer display, and any other iPhone. The graph takes whatever height is left,
+    /// so everything fits without scrolling. Very large text or a phone on its side
+    /// can still scroll.
     private func folded(_ now: Date) -> some View {
-        ScrollView {
-            VStack(spacing: 24) {
-                StatusBanner()
-                ReadingHero(now: now)
-                GraphCard(hours: $hours, overlay: $overlay, now: now, height: 260)
-                DaySummary(now: now)
+        GeometryReader { space in
+            ScrollView {
+                VStack(spacing: 18) {
+                    StatusBanner()
+                    ReadingHero(now: now)
+                    GraphCard(hours: $hours, overlay: $overlay, now: now, height: nil)
+                    DaySummary(now: now)
+                }
+                .padding(.horizontal)
+                .padding(.bottom, 12)
+                .frame(minHeight: space.size.height)
             }
-            .padding(.horizontal)
-            .padding(.bottom)
+            .refreshable { _ = await monitor.refresh() }
         }
-        .refreshable { _ = await monitor.refresh() }
-        // Within thumb reach, just above the tab bar.
+        // Within thumb reach, just above the tab bar. The graph shrinks to make room.
         .safeAreaInset(edge: .bottom) { SnoozeControl(now: now).padding(.horizontal).padding(.bottom, 8) }
     }
 
@@ -259,7 +264,7 @@ struct GraphCard: View {
             GlucoseChart(readings: monitor.readings, overlay: history, settings: monitor.settings, hours: hours, now: now,
                          isWide: isWide)
                 .frame(height: height)
-                .frame(maxHeight: height == nil ? .infinity : nil)
+                .frame(minHeight: height == nil ? 120 : nil, maxHeight: height == nil ? .infinity : nil)
             if overlay != .off { caption(history) }
         }
         .padding()

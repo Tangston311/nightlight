@@ -214,7 +214,7 @@ final class NightlightTests: XCTestCase {
     func testSoundsStayUnderTheLimit() {
         let long = [Float](repeating: 0.5, count: Int(40 * Samples.rate))
         XCTAssertEqual(Samples.trimmed(long, seconds: Samples.maxSeconds).count, Int(29 * Samples.rate))
-        XCTAssertTrue(AlertSound.builtIn.allSatisfy { $0.seconds < 30 })
+        XCTAssertTrue(AlertSound.builtIn.allSatisfy { $0.seconds <= 6 })
         XCTAssertEqual(Set(AlertSound.builtIn.map(\.id)).count, AlertSound.builtIn.count)
         XCTAssertEqual(Samples.wav([0, 1, -1]).count, 50)
         XCTAssertEqual(Samples.resample([0, 1, 0, 1], from: 22_050).count, 8)
