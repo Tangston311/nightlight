@@ -69,10 +69,13 @@ struct GlucoseProvider: TimelineProvider {
 
             let now = Date.now
             var entries = [Self.entry(at: now, readings)]
-            // Marks the number as old at the right moment, even with no new data.
-            if let latest = readings.last, !latest.isStale(at: now) {
-                let expiry = latest.date.addingTimeInterval(GlucoseReading.staleAfter + 1)
-                entries.append(Self.entry(at: expiry, readings))
+            // Turns the age red, then crosses out the number, at the right moments
+            // even if iOS allows no further updates.
+            if let latest = readings.last {
+                for limit in [GlucoseReading.overdueAfter, GlucoseReading.staleAfter] {
+                    let moment = latest.date.addingTimeInterval(limit + 1)
+                    if moment > now { entries.append(Self.entry(at: moment, readings)) }
+                }
             }
             completion(Timeline(entries: entries, policy: .after(Self.nextUpdate(now: now, latest: readings.last))))
         }
@@ -150,12 +153,13 @@ struct GlucoseWidgetView: View {
                 Spacer(minLength: 4)
                 refreshButton
             }
-            // The clock time is always true, however long ago the widget was drawn.
-            Text("\(entry.isStale ? "Old" : zone?.rawValue ?? "") \(Text(latest.date, style: .time).foregroundStyle(.secondary))")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(zoneStyle)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+            HStack(spacing: 5) {
+                if !entry.isStale, let zone { Text(zone.rawValue).foregroundStyle(zoneStyle) }
+                age(latest)
+            }
+            .font(.caption.weight(.semibold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
             WidgetChart(entry: entry, hours: 3, fullColor: renderingMode == .fullColor, showsLevels: false)
                 .padding(.top, 8)
         }
@@ -232,12 +236,19 @@ struct GlucoseWidgetView: View {
         .widgetAccentable()
     }
 
+    /// Minutes since the reading. iOS keeps this counting between widget updates.
     private func age(_ latest: GlucoseReading) -> some View {
-        Text("\(latest.date, style: .relative) ago")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
+        let overdue = latest.isOverdue(at: entry.date)
+        return HStack(spacing: 3) {
+            // Clear and Tinted styles have no red, so there's a symbol too.
+            if overdue { Image(systemName: "exclamationmark.circle.fill") }
+            Text(.currentDate, format: .offset(to: latest.date, allowedFields: [.hour, .minute],
+                                               maxFieldCount: 1, sign: .never))
+        }
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(overdue ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
     }
 
     // MARK: Lock Screen

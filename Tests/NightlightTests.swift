@@ -23,6 +23,11 @@ final class NightlightTests: XCTestCase {
         XCTAssertNil(AlertEngine.evaluate(reading(45, minutesAgo: 16), now: now, settings: settings, state: &state))
     }
 
+    func testReadingIsOverdueAfterSixMinutes() {
+        XCTAssertFalse(reading(100, minutesAgo: 5.5).isOverdue(at: now))
+        XCTAssertTrue(reading(100, minutesAgo: 6.5).isOverdue(at: now))
+    }
+
     func testLowRepeatsOnlyAfterItsInterval() {
         var state = AlertState()
         XCTAssertEqual(AlertEngine.evaluate(reading(65), now: now, settings: settings, state: &state), .low)

@@ -63,6 +63,11 @@ struct GlucoseReading: Codable, Hashable, Identifiable, Sendable {
     /// After this long, a number must never be presented as current.
     static let staleAfter: TimeInterval = 15 * 60
 
+    /// Readings come every five minutes, so after six the next one is overdue.
+    static let overdueAfter: TimeInterval = 6 * 60
+
+    func isOverdue(at now: Date) -> Bool { age(at: now) > Self.overdueAfter }
+
     func isStale(at now: Date) -> Bool { age(at: now) > Self.staleAfter }
 }
 

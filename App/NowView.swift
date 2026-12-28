@@ -50,9 +50,37 @@ struct NowView: View {
         .safeAreaInset(edge: .bottom) { SnoozeControl(now: now).padding(.horizontal).padding(.bottom, 8) }
     }
 
-    /// Inner display, either way up: the reading at the top left, with the graph
-    /// taking the full width and all the height that's left.
+    /// Inner display.
     private func unfolded(_ now: Date) -> some View {
+        GeometryReader { space in
+            if space.size.height > space.size.width {
+                upright(now, height: space.size.height)
+            } else {
+                sideways(now)
+            }
+        }
+    }
+
+    /// Held upright: open space around the reading, then a shorter graph with the
+    /// day's numbers beneath it.
+    private func upright(_ now: Date, height: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 28) {
+            StatusBanner()
+            Spacer(minLength: 0)
+            ReadingHero(now: now, alignment: .leading)
+            Spacer(minLength: 0)
+            GraphCard(hours: $hours, overlay: $overlay, now: now, height: height * 0.36, isWide: true)
+            DaySummary(now: now)
+            SnoozeControl(now: now)
+        }
+        .padding(.horizontal, 24)
+        .padding(.bottom, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    /// Held sideways: the reading at the top left, with the graph taking the full
+    /// width and all the height that's left.
+    private func sideways(_ now: Date) -> some View {
         VStack(alignment: .leading, spacing: 20) {
             StatusBanner()
             HStack(alignment: .center, spacing: 32) {
@@ -65,7 +93,7 @@ struct NowView: View {
                 .frame(maxWidth: 380)
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
-            GraphCard(hours: $hours, overlay: $overlay, now: now, height: nil)
+            GraphCard(hours: $hours, overlay: $overlay, now: now, height: nil, isWide: true)
         }
         .padding(.horizontal)
         .padding(.bottom)
@@ -195,12 +223,15 @@ struct GraphCard: View {
     @Binding var overlay: OverlayPeriod
     let now: Date
     let height: CGFloat?
+    let isWide: Bool
 
-    init(hours: Binding<Int>, overlay: Binding<OverlayPeriod>, now: Date, height: CGFloat?) {
+    init(hours: Binding<Int>, overlay: Binding<OverlayPeriod>, now: Date, height: CGFloat?,
+         isWide: Bool = false) {
         _hours = hours
         _overlay = overlay
         self.now = now
         self.height = height
+        self.isWide = isWide
     }
 
     var body: some View {
@@ -226,7 +257,7 @@ struct GraphCard: View {
                 .buttonStyle(.glass)
             }
             GlucoseChart(readings: monitor.readings, overlay: history, settings: monitor.settings, hours: hours, now: now,
-                         isWide: height == nil)
+                         isWide: isWide)
                 .frame(height: height)
                 .frame(maxHeight: height == nil ? .infinity : nil)
             if overlay != .off { caption(history) }
