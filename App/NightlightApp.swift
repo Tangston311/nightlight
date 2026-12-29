@@ -19,9 +19,14 @@ struct NightlightApp: App {
             RootView()
                 .environment(monitor)
         }
-        .onChange(of: scenePhase) { _, phase in
+        .onChange(of: scenePhase) { previous, phase in
             switch phase {
-            case .active: monitor.checkNow()
+            case .active:
+                monitor.checkNow()
+                monitor.bringWidgetUpToDate()
+            case .inactive:
+                // Also passes through here on the way in, when there's nothing to do.
+                if previous == .active { monitor.updateWidgetOnLeaving() }
             case .background: Self.scheduleRefresh()
             default: break
             }

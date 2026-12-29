@@ -44,6 +44,7 @@ final class Monitor {
     @ObservationIgnored private var inFlight: Task<TimeInterval, Never>?
     @ObservationIgnored private var failures = 0
     @ObservationIgnored private var watching: Task<Void, Never>?
+    @ObservationIgnored private var widgetCheck: Task<Void, Never>?
     @ObservationIgnored private let isDemo: Bool
     @ObservationIgnored private let keeper = BackgroundKeeper()
 
@@ -176,8 +177,7 @@ final class Monitor {
         if latest?.date != previous {
             SharedStore.saveHistory(readings)
             armNoDataWarning()
-            SharedStore.widgetRequests.append(.now)
-            WidgetCenter.shared.reloadAllTimelines()
+            requestWidgetUpdate()
         }
 
         guard let latest else { return }
@@ -197,6 +197,37 @@ final class Monitor {
             shareSnoozes()
         }
         if let alert { await sound(alert, latest) }
+    }
+
+    // MARK: Widget
+
+    private func requestWidgetUpdate() {
+        SharedStore.widgetRequests.append(.now)
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    /// Called whenever the app opens, even with no new reading. iOS sometimes ignores
+    /// a request made just as an app opens, so this checks that the widget really did
+    /// update and asks again if it didn't.
+    func bringWidgetUpToDate() {
+        guard hasAccount, !isDemo else { return }
+        widgetCheck?.cancel()
+        let opened = Date.now
+        requestWidgetUpdate()
+        widgetCheck = Task { [weak self] in
+            for wait in [2.0, 4.0, 8.0] {
+                try? await Task.sleep(for: .seconds(wait))
+                guard !Task.isCancelled else { return }
+                if let updated = SharedStore.widgetUpdates.last, updated > opened { return }
+                self?.requestWidgetUpdate()
+            }
+        }
+    }
+
+    /// Called as the app closes, so the Home Screen matches what was just on screen.
+    func updateWidgetOnLeaving() {
+        guard hasAccount, !isDemo else { return }
+        requestWidgetUpdate()
     }
 
     // MARK: Alerts
