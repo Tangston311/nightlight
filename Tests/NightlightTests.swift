@@ -151,6 +151,68 @@ final class NightlightTests: XCTestCase {
                        "Glucose below 40. Urgent low.")
     }
 
+    // MARK: Shared snooze
+
+    private func partner(_ kind: AlertKind, startedAgo: Double = 1, minutes: Double = 15) -> PartnerSnooze {
+        let start = now.addingTimeInterval(-startedAgo * 60)
+        return PartnerSnooze(name: "Other", kind: kind, start: start, until: start.addingTimeInterval(minutes * 60))
+    }
+
+    func testPartnerSnoozeQuietsLowsAndHighs() {
+        for (kind, value) in [(AlertKind.low, 65), (.high, 260), (.veryHigh, 320)] {
+            var state = AlertState()
+            XCTAssertNil(AlertEngine.evaluate(reading(value), now: now, settings: settings, state: &state,
+                                              partners: [partner(kind)]))
+            XCTAssertEqual(AlertEngine.evaluate(reading(value), now: now, settings: settings, state: &state), kind)
+        }
+    }
+
+    func testPartnerSnoozeNeverQuietsUrgentLow() {
+        var state = AlertState()
+        XCTAssertEqual(AlertEngine.evaluate(reading(50), now: now, settings: settings, state: &state,
+                                            partners: [partner(.low), partner(.urgentLow)]), .urgentLow)
+    }
+
+    func testUrgentLowSnoozeIsNotShared() {
+        var state = AlertState()
+        AlertEngine.snooze(.urgentLow, now: now, settings: settings, state: &state)
+        let shared = AlertEngine.snoozesToShare(state, name: "Me", now: now).map(\.kind)
+        XCTAssertFalse(shared.contains(.urgentLow))
+        XCTAssertTrue(shared.contains(.low))
+        AlertEngine.endSnooze(.urgentLow, state: &state)
+        XCTAssertTrue(AlertEngine.snoozesToShare(state, name: "Me", now: now).isEmpty)
+    }
+
+    func testPartnerHighSnoozeDoesNotCoverVeryHigh() {
+        var state = AlertState()
+        XCTAssertEqual(AlertEngine.evaluate(reading(320), now: now, settings: settings, state: &state,
+                                            partners: [partner(.high)]), .veryHigh)
+    }
+
+    func testPartnerSnoozeFromBeforeRecoveryIsIgnored() {
+        var state = AlertState()
+        XCTAssertNil(AlertEngine.evaluate(reading(95, minutesAgo: 6), now: now.addingTimeInterval(-300),
+                                          settings: settings, state: &state))
+        XCTAssertEqual(AlertEngine.evaluate(reading(66), now: now, settings: settings, state: &state,
+                                            partners: [partner(.low, startedAgo: 10, minutes: 30)]), .low)
+    }
+
+    func testExpiredOrImpossiblePartnerSnoozesAreIgnored() {
+        var state = AlertState()
+        XCTAssertEqual(AlertEngine.evaluate(reading(65), now: now, settings: settings, state: &state,
+                                            partners: [partner(.low, startedAgo: 20), partner(.low, minutes: 600)]), .low)
+    }
+
+    func testSnoozeNoteAndCodeRoundTrip() {
+        let note = SnoozeNote(name: "Me", snoozes: [partner(.high)])
+        XCTAssertEqual(SnoozeNote(text: note.text), note)
+        XCTAssertNil(SnoozeNote(text: "nonsense"))
+        let code = FamilyCode.make()
+        XCTAssertEqual(FamilyCode.clean(" " + FamilyCode.display(code).lowercased()), code)
+        XCTAssertNil(FamilyCode.clean("ABC"))
+        XCTAssertNil(FamilyCode.clean("ABCD-EFG0"))
+    }
+
     // MARK: Overlays
 
     private let utc = TimeZone(secondsFromGMT: 0)!

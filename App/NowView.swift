@@ -187,10 +187,22 @@ struct SnoozeControl: View {
 
     init(now: Date) { self.now = now }
 
+    /// Says plainly whether the other phones will be quiet too.
+    private func sharingNote(_ kind: AlertKind) -> String? {
+        guard FamilySync.shared.membership != nil else { return nil }
+        if !kind.snoozeIsShared { return "This phone only. Urgent lows keep alerting other phones." }
+        return switch FamilySync.shared.delivery {
+        case .none: nil
+        case .sending: "Sharing with other phones…"
+        case .delivered: "Shared with other phones"
+        case .failed: "Couldn't share. Other phones will still alert."
+        }
+    }
+
     var body: some View {
         if let latest = monitor.latest, !latest.isStale(at: now),
            let kind = AlertEngine.active(latest, settings: monitor.settings).first {
-            Group {
+            VStack(spacing: 6) {
                 if let end = monitor.alertState.snoozeEnd(kind, now: now) {
                     HStack {
                         Label {
@@ -205,6 +217,19 @@ struct SnoozeControl: View {
                     .padding(.horizontal, 20)
                     .padding(.vertical, 14)
                     .glassEffect(.regular.interactive(), in: .capsule)
+                    if let note = sharingNote(kind) {
+                        Text(note).font(.caption).foregroundStyle(.secondary)
+                    }
+                } else if let theirs = monitor.partnerSnooze(kind, now: now) {
+                    Label {
+                        Text("Snoozed by \(theirs.name), \(Text(theirs.until, style: .timer)) left").monospacedDigit()
+                    } icon: {
+                        Image(systemName: "moon.zzz.fill")
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 14)
+                    .glassEffect(.regular, in: .capsule)
                 } else {
                     Button { monitor.snooze(kind) } label: {
                         Label("Snooze \(monitor.settings.snoozeMinutes(kind)) min", systemImage: "moon.zzz.fill")

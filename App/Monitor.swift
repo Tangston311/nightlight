@@ -20,6 +20,8 @@ final class Monitor {
     private(set) var status: Status = .starting
     private(set) var hasAccount: Bool
     private(set) var alertState: AlertState
+    /// Snoozes from the other phones, as of the last check.
+    private(set) var partners: [PartnerSnooze] = []
 
     var settings: AlertSettings {
         didSet {
@@ -41,6 +43,7 @@ final class Monitor {
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var inFlight: Task<TimeInterval, Never>?
     @ObservationIgnored private var failures = 0
+    @ObservationIgnored private var watching: Task<Void, Never>?
     @ObservationIgnored private let isDemo: Bool
     @ObservationIgnored private let keeper = BackgroundKeeper()
 
@@ -95,6 +98,9 @@ final class Monitor {
         keeper.stop()
         Notifier.shared.disarmNoData()
         UrgentAlarm.stop()
+        watching?.cancel()
+        partners = []
+        FamilySync.shared.leave()
         SharedStore.eraseEverything()
         readings = []
         alertState = AlertState()
@@ -176,8 +182,20 @@ final class Monitor {
 
         guard let latest else { return }
         let before = alertState
-        let alert = AlertEngine.evaluate(latest, now: .now, settings: settings, state: &alertState)
+        // An urgent low never waits on iCloud. For the rest, ask whether another phone
+        // has snoozed; with no answer in a few seconds, alert anyway.
+        if FamilySync.shared.membership != nil, let kind = activeAlert, kind.snoozeIsShared {
+            partners = await FamilySync.shared.partnerSnoozes() ?? []
+        } else {
+            partners = []
+        }
+        let alert = AlertEngine.evaluate(latest, now: .now, settings: settings,
+                                         state: &alertState, partners: partners)
         if alertState != before { SharedStore.alertState = alertState }
+        // Take back a shared snooze that has ended early because glucose recovered.
+        if before.snoozedAt.keys.contains(where: { $0.snoozeIsShared && alertState.snoozedAt[$0] == nil }) {
+            shareSnoozes()
+        }
         if let alert { await sound(alert, latest) }
     }
 
@@ -191,13 +209,45 @@ final class Monitor {
     func snooze(_ kind: AlertKind) {
         AlertEngine.snooze(kind, now: .now, settings: settings, state: &alertState)
         if !isDemo { SharedStore.alertState = alertState }
+        watching?.cancel()
         UrgentAlarm.stop()
         Notifier.shared.clearGlucoseAlerts()
+        shareSnoozes()
+    }
+
+    private func shareSnoozes() {
+        guard let name = FamilySync.shared.membership?.name else { return }
+        FamilySync.shared.publish(AlertEngine.snoozesToShare(alertState, name: name, now: .now))
+    }
+
+    func partnerSnooze(_ kind: AlertKind, now: Date) -> PartnerSnooze? {
+        AlertEngine.partnerSnooze(kind, in: partners, state: alertState, now: now)
+    }
+
+    /// For five minutes after an alert, stops it here if another phone snoozes it.
+    private func watchForPartner(_ kind: AlertKind) {
+        watching?.cancel()
+        guard FamilySync.shared.membership != nil, kind.snoozeIsShared else { return }
+        watching = Task { [weak self] in
+            for _ in 0..<20 {
+                try? await Task.sleep(for: .seconds(15))
+                guard !Task.isCancelled else { return }
+                guard let found = await FamilySync.shared.partnerSnoozes() else { continue }
+                guard !Task.isCancelled, let self else { return }
+                self.partners = found
+                if self.partnerSnooze(kind, now: .now) != nil {
+                    UrgentAlarm.stop()
+                    Notifier.shared.clearGlucoseAlerts()
+                    return
+                }
+            }
+        }
     }
 
     func endSnooze(_ kind: AlertKind) {
         AlertEngine.endSnooze(kind, state: &alertState)
         if !isDemo { SharedStore.alertState = alertState }
+        shareSnoozes()
         checkNow()
     }
 
@@ -208,6 +258,8 @@ final class Monitor {
         let critical = style.critical ? await Notifier.shared.criticalAllowed() : false
         // Making the voice takes a moment, and Snooze may have been tapped meanwhile.
         guard alertState.snoozeEnd(kind, now: .now) == nil else { return }
+
+        watchForPartner(kind)
 
         let useAlarm = style.critical && !critical && UrgentAlarm.isAllowed
         // The notification always makes a sound itself, in case the alarm doesn't start.

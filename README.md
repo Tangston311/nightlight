@@ -38,6 +38,12 @@ These are starting points. Set them with your care team. Snoozing a low never si
 
 Until Apple approves them, the Critical alert switch uses a system alarm, which also sounds through silent mode and Focus. To use true critical alerts, request the entitlement at https://developer.apple.com/contact/request/notifications-critical-alerts-entitlement/. After approval, set `NL_APP_ENTITLEMENTS` in `Config/Nightlight.xcconfig` to `Config/App-Critical.entitlements` and install again.
 
+## Shared snooze
+
+In Settings, open **Share with another phone**. Create a code on one phone and enter it on the other. Both need to be signed in to iCloud. Snoozing a low, high or very high quiets every phone. Urgent lows always need a snooze on each phone. If iCloud can't be reached, alerts sound as usual. Only snoozes and the names you enter are stored in iCloud.
+
+If you move to TestFlight, first open the CloudKit Console and deploy the schema to production, or sharing won't work there.
+
 ## Limits
 
 - **Background checking can stop.** The app plays silence to stay awake. Swiping it away, restarting the phone, or some games and calls can end that. The no-data warning is scheduled with iOS in advance, so it should still arrive after the app has closed, but not after the phone has been off.

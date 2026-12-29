@@ -2,6 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>NLAppGroup</key><string>$(NL_APP_GROUP)</string>
+  <key>NLCloudContainer</key><string>$(NL_CLOUD_CONTAINER)</string>
   <key>UIBackgroundModes</key><array><string>audio</string><string>fetch</string></array>
   <key>BGTaskSchedulerPermittedIdentifiers</key><array><string>$(PRODUCT_BUNDLE_IDENTIFIER).refresh</string></array>
   <key>NSAlarmKitUsageDescription</key><string>Nightlight sounds an alarm for low glucose, even in silent mode or a Focus.</string>

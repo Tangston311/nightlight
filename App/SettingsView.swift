@@ -30,8 +30,12 @@ struct SettingsView: View {
                 Section {
                     minutes("Lows", $monitor.settings.lowSnoozeMinutes, 5...60)
                     minutes("Highs", $monitor.settings.highSnoozeMinutes, 5...60)
+                    NavigationLink { FamilyView() } label: {
+                        LabeledContent("Share with another phone",
+                                       value: FamilySync.shared.membership == nil ? "Off" : "On")
+                    }
                 } header: {
-                    Text("Snooze length")
+                    Text("Snooze")
                 } footer: {
                     Text("Snoozing a low won't silence an urgent low, and snoozing a high won't silence a very high. A snooze ends early once glucose is back in range.")
                 }

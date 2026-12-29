@@ -126,10 +126,19 @@ struct AlertSettings: Codable, Equatable, Sendable {
 struct AlertState: Codable, Equatable, Sendable {
     var lastFired: [AlertKind: Date] = [:]
     var snoozedUntil: [AlertKind: Date] = [:]
+    var snoozedAt: [AlertKind: Date] = [:]
+    /// The last reading that was clearly back in range. Older snoozes no longer apply.
+    var recoveredAt: [AlertKind: Date] = [:]
 
     mutating func clear(_ kind: AlertKind) {
         lastFired[kind] = nil
         snoozedUntil[kind] = nil
+        snoozedAt[kind] = nil
+    }
+
+    mutating func recover(_ kind: AlertKind, at date: Date) {
+        clear(kind)
+        recoveredAt[kind] = date
     }
 
     func snoozeEnd(_ kind: AlertKind, now: Date) -> Date? {
@@ -155,21 +164,23 @@ enum AlertEngine {
     static func evaluate(_ reading: GlucoseReading,
                          now: Date,
                          settings: AlertSettings,
-                         state: inout AlertState) -> AlertKind? {
+                         state: inout AlertState,
+                         partners: [PartnerSnooze] = []) -> AlertKind? {
         // Old numbers never trigger glucose alerts. The no-data warning covers that case.
         guard !reading.isStale(at: now) else { return nil }
 
         // Forget past alerts and snoozes once glucose has clearly recovered, so the
         // next episode alerts at once. The margins stop chatter right at a threshold.
-        if reading.value > settings.urgentLow + 5 { state.clear(.urgentLow) }
-        if reading.value > settings.low + 5 { state.clear(.low) }
-        if reading.value < settings.high - 10 { state.clear(.high) }
-        if reading.value < settings.veryHigh - 10 { state.clear(.veryHigh) }
+        if reading.value > settings.urgentLow + 5 { state.recover(.urgentLow, at: reading.date) }
+        if reading.value > settings.low + 5 { state.recover(.low, at: reading.date) }
+        if reading.value < settings.high - 10 { state.recover(.high, at: reading.date) }
+        if reading.value < settings.veryHigh - 10 { state.recover(.veryHigh, at: reading.date) }
         if !reading.trend.isFallingFast { state.lastFired[.fallingFast] = nil }
         if !reading.trend.isRisingFast { state.lastFired[.risingFast] = nil }
 
         for kind in active(reading, settings: settings) {
             if state.snoozeEnd(kind, now: now) != nil { continue }
+            if partnerSnooze(kind, in: partners, state: state, now: now) != nil { continue }
             if let last = state.lastFired[kind],
                now.timeIntervalSince(last) < settings.repeatInterval(kind) { continue }
             state.lastFired[kind] = now
@@ -185,13 +196,17 @@ enum AlertEngine {
         let end = now.addingTimeInterval(Double(settings.snoozeMinutes(kind)) * 60)
         for silenced in kind.silencedBySnooze {
             state.snoozedUntil[silenced] = end
+            state.snoozedAt[silenced] = now
             // If it's still active when the snooze ends, alert again straight away.
             state.lastFired[silenced] = nil
         }
     }
 
     static func endSnooze(_ kind: AlertKind, state: inout AlertState) {
-        for silenced in kind.silencedBySnooze { state.snoozedUntil[silenced] = nil }
+        for silenced in kind.silencedBySnooze {
+            state.snoozedUntil[silenced] = nil
+            state.snoozedAt[silenced] = nil
+        }
     }
 
     /// What the voice says. The number comes first so it's heard even half asleep.

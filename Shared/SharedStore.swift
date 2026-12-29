@@ -99,6 +99,13 @@ enum SharedStore {
         dates.filter { $0 > Date.now.addingTimeInterval(-86_400) }
     }
 
+    // MARK: Shared snooze
+
+    static var familyData: Data? {
+        get { defaults.data(forKey: "family") }
+        set { defaults.set(newValue, forKey: "family") }
+    }
+
     // MARK: Imported sounds
 
     static var customSounds: [AlertSound] {
@@ -109,7 +116,7 @@ enum SharedStore {
     static func eraseEverything() {
         CredentialStore.erase()
         for key in ["hasAccount", "signInProblem", "settings", "alertState",
-                    "lastAppCheck", "widgetRequests", "widgetUpdates", "widgetProblem"] {
+                    "lastAppCheck", "widgetRequests", "widgetUpdates", "widgetProblem", "family"] {
             defaults.removeObject(forKey: key)
         }
         for name in ["history.json", "recent.json"] {
